@@ -440,24 +440,24 @@ export class RoadManager {
 
       if (roll < 0.30) {
         vType = 'TRAFFIC_EV';
-        speed = 1150 + Math.random() * 550;
+        speed = 2200 + Math.random() * 1000;
       } else if (roll < 0.55) {
         vType = 'TRAFFIC_LADA';
-        speed = 1000 + Math.random() * 500;
+        speed = 1900 + Math.random() * 800;
       } else if (roll < 0.75) {
         vType = 'TRAFFIC_BAJAJ';
-        speed = 700 + Math.random() * 400;
+        speed = 1300 + Math.random() * 600;
       } else if (roll < 0.88) {
         vType = 'TRAFFIC_ISUZU';
-        speed = 500 + Math.random() * 350;
+        speed = 1100 + Math.random() * 550;
       } else {
         vType = 'TRAFFIC_BUS';
-        speed = 550 + Math.random() * 300;
+        speed = 1200 + Math.random() * 500;
       }
 
       if (isOncoming) {
         // Oncoming traffic heading towards player in left lane
-        speed = -(1100 + Math.random() * 600);
+        speed = -(2100 + Math.random() * 1000);
       }
 
       seg.sprites.push({
@@ -468,6 +468,30 @@ export class RoadManager {
         zOffset: 0,
         isOncoming
       });
+    }
+
+    // Spawn ambient city traffic on the 4 parallel city avenues (-240m, -120m, +120m, +240m)
+    const avenueOffsets = [-240 / 9, -120 / 9, 120 / 9, 240 / 9];
+    for (const aveOffset of avenueOffsets) {
+      for (let segIdx = 20; segIdx < total - 20; segIdx += 28) {
+        const seg = this.segments[segIdx];
+        if (!seg) continue;
+        const r = Math.random();
+        const vType: SpriteType =
+          r < 0.35 ? 'TRAFFIC_EV' :
+          r < 0.65 ? 'TRAFFIC_LADA' :
+          r < 0.85 ? 'TRAFFIC_BAJAJ' : 'TRAFFIC_ISUZU';
+        const isAveOncoming = Math.random() < 0.45;
+        const laneShift = (isAveOncoming ? -0.38 : 0.38);
+        seg.sprites.push({
+          type: vType,
+          offset: aveOffset + laneShift,
+          targetOffset: aveOffset + laneShift,
+          speed: isAveOncoming ? -(1600 + Math.random() * 800) : (1600 + Math.random() * 800),
+          zOffset: 0,
+          isOncoming: isAveOncoming
+        });
+      }
     }
 
     // Hazards: Potholes & Animals
@@ -563,13 +587,13 @@ export class RoadManager {
           sprite.previousOffset = sprite.offset;
           if (sprite.cruiseSpeed !== undefined) {
             const diff = sprite.cruiseSpeed - (sprite.speed ?? 0);
-            sprite.speed = (sprite.speed ?? 0) + Math.sign(diff) * Math.min(Math.abs(diff), 360 * dt);
+            sprite.speed = (sprite.speed ?? 0) + Math.sign(diff) * Math.min(Math.abs(diff), 900 * dt);
           }
           sprite.previousSpeed = sprite.speed;
         }
 
-        // 1. Autonomous Lane Changing for traffic cars
-        if (isTrafficCar && !sprite.isOncoming) {
+        // 1. Autonomous Lane Changing for main-highway traffic cars
+        if (isTrafficCar && !sprite.isOncoming && Math.abs(sprite.offset) < 2.0) {
           if (sprite.laneChangeCooldown === undefined) {
             sprite.laneChangeCooldown = 7 + Math.random() * 12;
           } else {
