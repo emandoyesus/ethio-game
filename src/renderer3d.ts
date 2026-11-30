@@ -37,6 +37,22 @@ export class Renderer3D {
   private rainStreaks: THREE.LineSegments | null = null;
   private rainCoords: Float32Array | null = null;
 
+  private cockpitGroup: THREE.Group;
+  private cockpitWheel: THREE.Group;
+  private cockpitHoodMat: THREE.MeshStandardMaterial;
+
+  // 3D Collision Impact Sparks & Flash
+  private impactGeometry: THREE.BufferGeometry | null = null;
+  private impactPoints: THREE.Points | null = null;
+  private impactPositions: Float32Array | null = null;
+  private impactColors: Float32Array | null = null;
+  private impactVelocities: Float32Array | null = null;
+  private impactLife: Float32Array | null = null;
+  private impactMaxLife: Float32Array | null = null;
+  private impactFloorY: Float32Array | null = null;
+  private impactFlash: THREE.PointLight | null = null;
+  private impactCursor: number = 0;
+
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new THREE.Scene();
 
@@ -446,6 +462,38 @@ export class Renderer3D {
         arr[i] = nextY;
       }
       posAttr.needsUpdate = true;
+    }
+
+    // 6. Update 3D Collision Sparks & Flash
+    if (this.impactFlash && this.impactFlash.intensity > 0) {
+      this.impactFlash.intensity = Math.max(0, this.impactFlash.intensity - dt * 42);
+    }
+    if (this.impactGeometry && this.impactPositions && this.impactVelocities && this.impactLife && this.impactMaxLife && this.impactFloorY) {
+      let dirty = false;
+      for (let i = 0; i < this.impactLife.length; i++) {
+        if (this.impactLife[i] < this.impactMaxLife[i]) {
+          dirty = true;
+          this.impactLife[i] += dt;
+          if (this.impactLife[i] >= this.impactMaxLife[i]) {
+            this.impactPositions[i * 3 + 1] = -9999;
+            continue;
+          }
+          this.impactVelocities[i * 3 + 1] -= 22.0 * dt;
+          this.impactPositions[i * 3] += this.impactVelocities[i * 3] * dt;
+          this.impactPositions[i * 3 + 1] += this.impactVelocities[i * 3 + 1] * dt;
+          this.impactPositions[i * 3 + 2] += this.impactVelocities[i * 3 + 2] * dt;
+          if (this.impactPositions[i * 3 + 1] < this.impactFloorY[i]) {
+            this.impactPositions[i * 3 + 1] = this.impactFloorY[i];
+            this.impactVelocities[i * 3 + 1] *= -0.35;
+            this.impactVelocities[i * 3] *= 0.7;
+            this.impactVelocities[i * 3 + 2] *= 0.7;
+          }
+        }
+      }
+      if (dirty) {
+        this.impactGeometry.attributes.position.needsUpdate = true;
+        this.impactGeometry.attributes.color.needsUpdate = true;
+      }
     }
   }
 
