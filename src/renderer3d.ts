@@ -29,6 +29,8 @@ export class Renderer3D {
 
   private smoothSpeedRatio: number = 0;
   private smoothCamSteerOffset: number = 0;
+  private smoothCamPitch: number = 0;
+  private smoothCamForward: THREE.Vector3 = new THREE.Vector3(0, 0, 1);
 
   public cameraMode: CameraMode = 'CHASE';
 
@@ -229,6 +231,197 @@ export class Renderer3D {
     this.scene.add(this.celestialDisc);
 
     this.initRain();
+    this.initImpactEffects();
+    this.cockpitGroup = new THREE.Group();
+    this.cockpitWheel = new THREE.Group();
+    this.cockpitHoodMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.45 });
+    this.initCockpit();
+  }
+
+  private initCockpit() {
+    this.cockpitGroup.visible = false;
+    this.scene.add(this.cockpitGroup);
+
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85, metalness: 0.1 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.7 });
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 });
+
+    // 1. Sloped Vehicle Hood visible through bottom of windshield
+    const hoodGeo = new THREE.BoxGeometry(1.65, 0.06, 0.85);
+    const hood = new THREE.Mesh(hoodGeo, this.cockpitHoodMat);
+    hood.position.set(0, -0.44, 1.05);
+    hood.rotation.x = 0.08;
+    this.cockpitGroup.add(hood);
+
+    // 2. Main Dashboard & Upper Cowl
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.28, 0.42), dashMat);
+    dash.position.set(0, -0.37, 0.62);
+    this.cockpitGroup.add(dash);
+
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.022, 0.04), trimMat);
+    trim.position.set(0, -0.27, 0.41);
+    this.cockpitGroup.add(trim);
+
+    // Raised Instrument Binnacle Hood
+    const binnacle = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.24), pillarMat);
+    binnacle.position.set(0, -0.20, 0.56);
+    this.cockpitGroup.add(binnacle);
+
+    // Glowing Speedo & Tachometer Dials (facing driver at z = 0.438)
+    const dialBack = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.38, 0.11),
+      new THREE.MeshBasicMaterial({ color: 0x020617 })
+    );
+    dialBack.position.set(0, -0.20, 0.438);
+    dialBack.rotation.y = Math.PI;
+    this.cockpitGroup.add(dialBack);
+
+    [-0.09, 0.09].forEach((dx, idx) => {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.032, 0.042, 24),
+        new THREE.MeshBasicMaterial({ color: idx === 0 ? 0x38bdf8 : 0xfacc15, side: THREE.DoubleSide })
+      );
+      ring.position.set(dx, -0.20, 0.435);
+      this.cockpitGroup.add(ring);
+    });
+
+    // Center Console GPS / Infotainment Screen
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.24, 0.13),
+      new THREE.MeshBasicMaterial({ color: 0x0f766e, side: THREE.DoubleSide })
+    );
+    screen.position.set(-0.38, -0.26, 0.412);
+    this.cockpitGroup.add(screen);
+
+    // 3. Steering Column & Rotating Steering Wheel
+    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.045, 0.22, 12), pillarMat);
+    column.rotation.x = Math.PI / 2 - 0.3;
+    column.position.set(0, -0.28, 0.47);
+    this.cockpitGroup.add(column);
+
+    this.cockpitWheel.position.set(0, -0.23, 0.37);
+    this.cockpitWheel.rotation.x = -0.32;
+    this.cockpitGroup.add(this.cockpitWheel);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.018, 12, 32), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 }));
+    this.cockpitWheel.add(rim);
+
+    // Top Centering Marker on Wheel Rim
+    const topMarker = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.04, 0.04), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+    topMarker.position.set(0, 0.165, 0);
+    this.cockpitWheel.add(topMarker);
+
+    // 3 Steering Wheel Spokes + Center Hub
+    const hSpoke = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.026, 0.018), trimMat);
+    this.cockpitWheel.add(hSpoke);
+    const bSpoke = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.16, 0.018), trimMat);
+    bSpoke.position.set(0, -0.08, 0);
+    this.cockpitWheel.add(bSpoke);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.028, 16), pillarMat);
+    hub.rotation.x = Math.PI / 2;
+    this.cockpitWheel.add(hub);
+
+    // 4. Windshield A-Pillars, Roof Header & Door Sills
+    [-1, 1].forEach(side => {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.95, 0.09), pillarMat);
+      pillar.position.set(side * 0.92, 0.08, 0.56);
+      pillar.rotation.x = 0.46;
+      pillar.rotation.z = side * 0.14;
+      this.cockpitGroup.add(pillar);
+
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.95), dashMat);
+      sill.position.set(side * 0.95, -0.34, 0.25);
+      this.cockpitGroup.add(sill);
+    });
+
+    const roofHeader = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.26), pillarMat);
+    roofHeader.position.set(0, 0.49, 0.42);
+    this.cockpitGroup.add(roofHeader);
+  }
+
+  public setCockpitVehicleColor(hex: number) {
+    this.cockpitHoodMat.color.setHex(hex);
+  }
+
+  private initImpactEffects() {
+    const count = 64;
+    this.impactPositions = new Float32Array(count * 3);
+    this.impactColors = new Float32Array(count * 3);
+    this.impactVelocities = new Float32Array(count * 3);
+    this.impactLife = new Float32Array(count);
+    this.impactMaxLife = new Float32Array(count);
+    this.impactFloorY = new Float32Array(count);
+
+    for (let i = 0; i < count; i++) {
+      this.impactPositions[i * 3 + 1] = -9999;
+      this.impactLife[i] = 1;
+      this.impactMaxLife[i] = 1;
+    }
+
+    this.impactGeometry = new THREE.BufferGeometry();
+    this.impactGeometry.setAttribute('position', new THREE.BufferAttribute(this.impactPositions, 3));
+    this.impactGeometry.setAttribute('color', new THREE.BufferAttribute(this.impactColors, 3));
+
+    const mat = new THREE.PointsMaterial({
+      size: 0.34,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false
+    });
+    this.impactPoints = new THREE.Points(this.impactGeometry, mat);
+    this.impactPoints.frustumCulled = false;
+    this.scene.add(this.impactPoints);
+
+    this.impactFlash = new THREE.PointLight(0xff9e2c, 0, 22, 1.5);
+    this.scene.add(this.impactFlash);
+  }
+
+  public triggerImpactEffect(worldPos: THREE.Vector3, intensity: number = 1.0) {
+    if (!this.impactPositions || !this.impactColors || !this.impactVelocities || !this.impactLife || !this.impactMaxLife || !this.impactFloorY) return;
+    const poolCount = this.impactLife.length;
+    const spawnCount = Math.min(28, Math.max(10, Math.round(14 + intensity * 14)));
+    const clamped = Math.max(0.25, Math.min(1.5, intensity));
+
+    for (let s = 0; s < spawnCount; s++) {
+      const idx = this.impactCursor % poolCount;
+      this.impactCursor++;
+
+      this.impactPositions[idx * 3] = worldPos.x + (Math.random() - 0.5) * 0.6;
+      this.impactPositions[idx * 3 + 1] = worldPos.y + 0.4 + Math.random() * 0.7;
+      this.impactPositions[idx * 3 + 2] = worldPos.z + (Math.random() - 0.5) * 0.6;
+
+      const angle = Math.random() * Math.PI * 2;
+      const speed = (4 + Math.random() * 11) * clamped;
+      this.impactVelocities[idx * 3] = Math.cos(angle) * speed;
+      this.impactVelocities[idx * 3 + 1] = (2.5 + Math.random() * 7.5) * clamped;
+      this.impactVelocities[idx * 3 + 2] = Math.sin(angle) * speed;
+
+      this.impactLife[idx] = 0;
+      this.impactMaxLife[idx] = 0.25 + Math.random() * 0.35;
+      this.impactFloorY[idx] = worldPos.y + 0.06;
+
+      // Mix bright yellow/orange sparks with occasional white-hot flash or dark debris
+      const roll = Math.random();
+      if (roll < 0.45) {
+        this.impactColors[idx * 3] = 1.0;
+        this.impactColors[idx * 3 + 1] = 0.85;
+        this.impactColors[idx * 3 + 2] = 0.2;
+      } else if (roll < 0.8) {
+        this.impactColors[idx * 3] = 1.0;
+        this.impactColors[idx * 3 + 1] = 0.45;
+        this.impactColors[idx * 3 + 2] = 0.08;
+      } else {
+        this.impactColors[idx * 3] = 1.0;
+        this.impactColors[idx * 3 + 1] = 0.96;
+        this.impactColors[idx * 3 + 2] = 0.8;
+      }
+    }
+
+    if (this.impactFlash) {
+      this.impactFlash.position.set(worldPos.x, worldPos.y + 1.0, worldPos.z);
+      this.impactFlash.intensity = 6.5 * clamped;
+    }
   }
 
   public isPerformanceMode: boolean = false;
@@ -257,7 +450,8 @@ export class Renderer3D {
   }
 
   public cycleCamera(): CameraMode {
-    if (this.cameraMode === 'CHASE') this.cameraMode = 'HOOD';
+    if (this.cameraMode === 'CHASE') this.cameraMode = 'DRIVER';
+    else if (this.cameraMode === 'DRIVER') this.cameraMode = 'HOOD';
     else if (this.cameraMode === 'HOOD') this.cameraMode = 'TOP_DOWN';
     else this.cameraMode = 'CHASE';
     return this.cameraMode;
@@ -407,49 +601,86 @@ export class Renderer3D {
     // Smooth camera state parameters (never lag behind the car in world space!)
     this.smoothSpeedRatio += (playerSpeedRatio - this.smoothSpeedRatio) * Math.min(1.0, dt * 6.0);
     this.smoothCamSteerOffset += (steerAngle - this.smoothCamSteerOffset) * Math.min(1.0, dt * 8.0);
+    this.smoothCamPitch += (pitch - this.smoothCamPitch) * Math.min(1.0, dt * 7.5);
 
     // Gently widen the lens as the vehicle accelerates.
     const targetFov = 57 + this.smoothSpeedRatio * 6 + (isBoosting ? 3 : 0);
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1.0, dt * 6.5);
     this.camera.updateProjectionMatrix();
 
-    // 3. Camera Dynamic Following Aligned with Highway Tangent
-    const lookAheadDist = 16.0;
-    const lookTarget = playerPos.clone().addScaledVector(tangent, lookAheadDist);
-    lookTarget.y += 1.3 + bounce * 0.03;
-
     // Stable horizontal forward vector for camera positioning behind vehicle
     const horizTangent = new THREE.Vector3(tangent.x, 0, tangent.z).normalize();
     if (horizTangent.lengthSq() === 0) horizTangent.set(0, 0, 1);
 
+    // Smooth camera heading so lane switches and road-alignment snaps never whip the camera
+    const camFollowAlpha = 1 - Math.exp(-9.0 * dt);
+    this.smoothCamForward.lerp(horizTangent, camFollowAlpha).normalize();
+    const camRight = new THREE.Vector3(-this.smoothCamForward.z, 0, this.smoothCamForward.x).normalize();
+
+    // 3. Camera Dynamic Following Aligned with Smoothed Vehicle Heading
+    const lookAheadDist = 16.0;
+    const lookTarget = playerPos.clone().addScaledVector(this.smoothCamForward, lookAheadDist);
+    lookTarget.y = playerPos.y + 1.3 + tangent.y * lookAheadDist + bounce * 0.03;
+
+    this.cockpitGroup.visible = this.cameraMode === 'DRIVER';
+
     if (this.cameraMode === 'CHASE') {
-      const followDist = 7.4 + this.smoothSpeedRatio * 1.6 + (isBoosting ? 0.6 : 0);
-      const followHeight = 3.2 + bounce * 0.025;
+      const inertiaOffset = -this.smoothCamPitch * 6.5;
+      const followDist = 7.4 + this.smoothSpeedRatio * 1.6 + (isBoosting ? 0.6 : 0) + inertiaOffset;
+      const followHeight = 3.2 + bounce * 0.025 - this.smoothCamPitch * 1.2;
       const camPos = playerPos
         .clone()
-        .addScaledVector(horizTangent, -followDist)
-        .addScaledVector(normal, -this.smoothCamSteerOffset * 1.1);
+        .addScaledVector(this.smoothCamForward, -followDist)
+        .addScaledVector(camRight, -this.smoothCamSteerOffset * 0.35);
       camPos.y = playerPos.y + followHeight;
 
       this.camera.position.copy(camPos);
       this.camera.lookAt(lookTarget);
-      this.camera.rotateZ(-this.smoothCamSteerOffset * 0.03);
+      this.camera.rotateZ(-this.smoothCamSteerOffset * 0.012);
+    } else if (this.cameraMode === 'DRIVER') {
+      const driverPos = playerPos.clone().addScaledVector(this.smoothCamForward, 0.35);
+      driverPos.y = playerPos.y + 1.38 + bounce * 0.035;
+
+      this.cockpitGroup.position.copy(driverPos);
+      const cockpitForward = new THREE.Vector3(
+        this.smoothCamForward.x,
+        tangent.y,
+        this.smoothCamForward.z
+      ).normalize();
+      this.cockpitGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), cockpitForward);
+      this.cockpitGroup.rotateZ(-this.smoothCamSteerOffset * 0.022);
+      this.cockpitGroup.rotateX(this.smoothCamPitch * 0.35);
+      this.cockpitWheel.rotation.z = steerAngle * 1.65;
+
+      this.camera.position.copy(driverPos);
+      const driverLook = driverPos.clone().addScaledVector(this.smoothCamForward, 26.0).addScaledVector(camRight, steerAngle * 0.45);
+      driverLook.y = driverPos.y - 0.75 + tangent.y * 26.0;
+      this.camera.lookAt(driverLook);
+      this.camera.rotateZ(-this.smoothCamSteerOffset * 0.018);
     } else if (this.cameraMode === 'HOOD') {
-      const hoodPos = playerPos.clone().addScaledVector(tangent, 0.9);
-      hoodPos.y = playerPos.y + 1.45 + bounce * 0.05;
+      const hoodPos = playerPos.clone().addScaledVector(this.smoothCamForward, 2.85);
+      hoodPos.y = playerPos.y + 1.48 + bounce * 0.04;
       this.camera.position.copy(hoodPos);
 
-      const hoodLookTarget = playerPos.clone().addScaledVector(tangent, 28.0).addScaledVector(normal, steerAngle * 2.0);
-      hoodLookTarget.y = playerPos.y + 1.2;
+      const hoodLookTarget = playerPos.clone().addScaledVector(this.smoothCamForward, 28.0).addScaledVector(camRight, steerAngle * 0.6);
+      hoodLookTarget.y = playerPos.y + 1.2 + tangent.y * 28.0;
       this.camera.lookAt(hoodLookTarget);
-      this.camera.rotateZ(-steerAngle * 0.04);
+      this.camera.rotateZ(-steerAngle * 0.015);
     } else {
       // Top-down / Bird's Eye helicopter view
-      const topPos = playerPos.clone().addScaledVector(horizTangent, -14.0);
+      const topPos = playerPos.clone().addScaledVector(this.smoothCamForward, -14.0);
       topPos.y = playerPos.y + 20.0;
       this.camera.position.copy(topPos);
-      this.camera.lookAt(playerPos.clone().addScaledVector(tangent, 10.0));
+      this.camera.lookAt(playerPos.clone().addScaledVector(this.smoothCamForward, 10.0));
     }
+
+    // 4. Update Rearview Mirror Camera (positioned just behind vehicle roofline, looking straight back)
+    const mirrorPos = playerPos.clone().addScaledVector(horizTangent, -2.35);
+    mirrorPos.y = playerPos.y + 1.85 + bounce * 0.02;
+    this.mirrorCamera.position.copy(mirrorPos);
+    const mirrorLookTarget = mirrorPos.clone().addScaledVector(horizTangent, -35.0);
+    mirrorLookTarget.y = playerPos.y + 1.35;
+    this.mirrorCamera.lookAt(mirrorLookTarget);
 
     // 5. Update 3D Rain Droplets
     if (this.rainStreaks && this.rainStreaks.visible && this.rainCoords && this.rainGeometry) {

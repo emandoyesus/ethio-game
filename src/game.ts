@@ -178,7 +178,12 @@ export class GameEngine {
 
   public cycleCameraView(): CameraMode {
     const mode = this.renderer3d.cycleCamera();
-    const nameAmh = mode === 'CHASE' ? 'የኋላ ካሜራ (CHASE CAM)' : mode === 'HOOD' ? 'የኮክፒት ካሜራ (HOOD CAM)' : 'የላይ ካሜራ (TOP DOWN)';
+    this.playerModel.group.visible = mode !== 'DRIVER';
+    const nameAmh =
+      mode === 'CHASE' ? 'የኋላ ካሜራ (CHASE CAM)' :
+      mode === 'DRIVER' ? 'የሾፌር እይታ (DRIVER VIEW)' :
+      mode === 'HOOD' ? 'የኮክፒት ካሜራ (HOOD CAM)' :
+      'የላይ ካሜራ (TOP DOWN)';
     ui.showToast(`🎥 ${nameAmh}`, '🎥', '#38bdf8');
     return mode;
   }
@@ -959,7 +964,8 @@ export class GameEngine {
       }
     }
 
-    this.renderer3d.update(player3DPos, tangent, normal, speedRatio, this.player.steerAngle, this.player.bounce, dt, isBoosting);
+    this.playerModel.group.visible = this.renderer3d.cameraMode !== 'DRIVER';
+    this.renderer3d.update(player3DPos, carForward, carNormal, speedRatio, this.player.steerAngle, this.player.bounce, dt, isBoosting, this.player.pitch);
 
     // 4. Collisions, Pickups & Combos
     this.checkCollisions(this.road.findSegment(this.player.z));
