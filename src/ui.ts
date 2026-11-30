@@ -387,6 +387,28 @@ export class UIManager {
       ctx.restore();
     }
 
+    // End of Road Warning Banner
+    if (nearRoadEnd) {
+      ctx.save();
+      const warnX = width / 2;
+      const warnY = player.comboCount > 1 ? 166 : 124;
+      const pulse = 0.75 + 0.25 * Math.sin(Date.now() / 110);
+
+      ctx.fillStyle = `rgba(180, 83, 9, ${pulse * 0.95})`;
+      ctx.beginPath();
+      ctx.roundRect(warnX - 175, warnY - 13, 350, 26, 13);
+      ctx.fill();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 11px "Noto Sans Ethiopic", "Chakra Petch", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('⚠️ የመንገዱ መጨረሻ • END OF THE ROAD — TURN AROUND', warnX, warnY + 4);
+      ctx.restore();
+    }
+
     // 3. Structured Toast Alert Notifications (Stacked below rearview mirror, with slide-in ease)
     const toastStartY = 112 + (player.comboCount > 1 ? 28 : 0);
     this.toasts.forEach((toast, idx) => {
