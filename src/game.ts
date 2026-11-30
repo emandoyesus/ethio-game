@@ -9,7 +9,7 @@ import { ROAD, RoadManager, STAGES } from './road';
 import { sprites } from './sprites';
 import { Track3D } from './track3d';
 import type { GameState, Particle, Player, RacingLimitsGameMode, RoadSegment, SpriteInstance, RouteStage, TrafficFlow, TransmissionGear, VehicleId } from './types';
-import { ui } from './ui';
+import { ui, type MinimapData } from './ui';
 
 // Leave two road segments behind the starting position for reversing.
 const START_Z = 2 * ROAD.SEGMENT_LENGTH;

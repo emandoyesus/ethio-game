@@ -49,6 +49,16 @@ export interface GarageButtonHitbox {
   action: () => void;
 }
 
+export interface MinimapData {
+  playerX: number;
+  playerZ: number;
+  playerHeading: number;
+  roadPoints: { x: number; z: number }[];
+  avenueLines?: { x: number; z: number }[][];
+  crossStreets: { x: number; z: number; nx: number; nz: number; lightState?: 'GREEN' | 'YELLOW' | 'RED' }[];
+  trafficDots: { x: number; z: number; isOncoming?: boolean; isPolice?: boolean }[];
+}
+
 export class UIManager {
   private floatingTexts: FloatingText[] = [];
   private toasts: ToastNotification[] = [];
@@ -149,9 +159,11 @@ export class UIManager {
     highScore: number,
     walletBalance: number,
     drDrivingLayout?: DrDrivingLayout,
-    trailingCars: { type: string; distBehind: number; laneOffset: number }[] = [],
+    trailingCars: { type: string; distBehind: number; laneOffset: number; isOncoming?: boolean }[] = [],
     gameMode: RacingLimitsGameMode = 'CAREER',
-    trafficFlow: TrafficFlow = 'ONE_WAY'
+    trafficFlow: TrafficFlow = 'ONE_WAY',
+    minimap?: MinimapData,
+    nearRoadEnd: boolean = false
   ) {
     ctx.save();
 
@@ -175,6 +187,11 @@ export class UIManager {
 
     // Dr. Driving Windshield Active Rearview Mirror & Reverse Cam
     this.renderRearviewMirror(ctx, width, player, trailingCars);
+
+    // Real-time Heading-Up GPS City Minimap (Top-Left below route badge)
+    if (minimap) {
+      this.renderMinimap(ctx, minimap);
+    }
 
     // Left: Route Title & Economy Badge (Responsive width)
     const leftW = Math.min(250, Math.max(175, width * 0.25));
@@ -932,19 +949,191 @@ export class UIManager {
     ctx.restore();
   }
 
+  private renderMinimap(ctx: CanvasRenderingContext2D, data: MinimapData) {
+    ctx.save();
+    const mapX = 14;
+    const mapY = 56;
+    const mapSize = 114;
+    const cx = mapX + mapSize / 2;
+    const cy = mapY + mapSize / 2;
+    const scale = 0.44; // ~130m radius visible on minimap
+
+    // Backdrop & Outer Border
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = 'rgba(10, 16, 28, 0.84)';
+    ctx.beginPath();
+    ctx.roundRect(mapX, mapY, mapSize, mapSize, 14);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(mapX, mapY, mapSize, mapSize, 14);
+    ctx.clip();
+
+    const sinH = Math.sin(data.playerHeading);
+    const cosH = Math.cos(data.playerHeading);
+    const toMap = (wx: number, wz: number) => {
+      const dx = wx - data.playerX;
+      const dz = wz - data.playerZ;
+      const right = -dx * cosH + dz * sinH;
+      const ahead = dx * sinH + dz * cosH;
+      return { x: cx + right * scale, y: cy - ahead * scale };
+    };
+
+    // Subtle city-block grid lines
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+    ctx.lineWidth = 1;
+    for (let r = 24; r <= 56; r += 24) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 1. Cross-streets / City Avenues
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 6.5;
+    ctx.lineCap = 'butt';
+    for (const cs of data.crossStreets) {
+      const pA = toMap(cs.x - cs.nx * 248, cs.z - cs.nz * 248);
+      const pB = toMap(cs.x + cs.nx * 248, cs.z + cs.nz * 248);
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      ctx.lineTo(pB.x, pB.y);
+      ctx.stroke();
+    }
+
+    // 1b. Parallel City Avenues
+    if (data.avenueLines) {
+      ctx.strokeStyle = '#3b495e';
+      ctx.lineWidth = 6.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const ave of data.avenueLines) {
+        if (ave.length < 2) continue;
+        ctx.beginPath();
+        ave.forEach((pt, idx) => {
+          const p = toMap(pt.x, pt.z);
+          if (idx === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        });
+        ctx.stroke();
+      }
+    }
+
+    // 2. Main Highway Ribbon
+    if (data.roadPoints.length >= 2) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      data.roadPoints.forEach((pt, idx) => {
+        const p = toMap(pt.x, pt.z);
+        if (idx === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 3. Intersection Traffic Light Indicators
+    for (const cs of data.crossStreets) {
+      if (!cs.lightState) continue;
+      const p = toMap(cs.x, cs.z);
+      ctx.fillStyle = cs.lightState === 'GREEN' ? '#22c55e' : cs.lightState === 'YELLOW' ? '#facc15' : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 4. Nearby Traffic Dots
+    for (const car of data.trafficDots) {
+      const p = toMap(car.x, car.z);
+      ctx.fillStyle = car.isPolice ? '#facc15' : car.isOncoming ? '#ef4444' : '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 5. Player Navigation Chevron (always centered, pointing UP)
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 6.5);
+    ctx.lineTo(cx + 5, cy + 5.5);
+    ctx.lineTo(cx, cy + 2.8);
+    ctx.lineTo(cx - 5, cy + 5.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // North Compass Indicator on rim
+    const northX = cx + sinH * 44;
+    const northY = cy - cosH * 44;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
+    ctx.beginPath();
+    ctx.arc(northX, northY, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 7px "Chakra Petch", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', northX, northY + 0.5);
+
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(mapX, mapY, mapSize, mapSize, 14);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  public getRearviewMirrorRect(width: number, height: number) {
+    const mirrorW = 228;
+    const mirrorH = 56;
+    const mirrorX = (width - mirrorW) / 2;
+    const mirrorY = 50;
+    const glassX = mirrorX + 4;
+    const glassY = mirrorY + 4;
+    const glassW = mirrorW - 8;
+    const glassH = mirrorH - 8;
+    return {
+      nx: glassX / Math.max(1, width),
+      ny: glassY / Math.max(1, height),
+      nw: glassW / Math.max(1, width),
+      nh: glassH / Math.max(1, height)
+    };
+  }
+
   // Dr. Driving Windshield Active Rearview Mirror & Reverse Cam Guidelines
   private renderRearviewMirror(
     ctx: CanvasRenderingContext2D,
     width: number,
     player: Player,
-    trailingCars: { type: string; distBehind: number; laneOffset: number }[]
+    _trailingCars: { type: string; distBehind: number; laneOffset: number; isOncoming?: boolean }[]
   ) {
     ctx.save();
 
-    const mirrorW = 200;
-    const mirrorH = 50;
+    const mirrorW = 228;
+    const mirrorH = 56;
     const mirrorX = (width - mirrorW) / 2;
-    const mirrorY = 52;
+    const mirrorY = 50;
+
+    const glassX = mirrorX + 4;
+    const glassY = mirrorY + 4;
+    const glassW = mirrorW - 8;
+    const glassH = mirrorH - 8;
 
     // 1. Windshield Mounting Bracket
     ctx.fillStyle = '#0f172a';
