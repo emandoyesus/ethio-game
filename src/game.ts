@@ -1553,8 +1553,9 @@ export class GameEngine {
     const w = this.width;
     const h = this.height;
 
-    // 1. Render 3D WebGL scene
-    this.renderer3d.render();
+    // 1. Render 3D WebGL scene (plus live 3D rearview mirror viewport when playing)
+    const mirrorRect = this.state === 'PLAYING' ? ui.getRearviewMirrorRect(w, h) : null;
+    this.renderer3d.render(mirrorRect);
 
     this.ctx.clearRect(0, 0, w, h);
 
@@ -1591,17 +1592,21 @@ export class GameEngine {
     const progress = this.player.z / this.road.trackLength;
     if (this.state === 'PLAYING') {
       // Query trailing vehicles behind player within 2600 units for Dr. Driving Rearview Mirror
-      const trailingCars: { type: string; distBehind: number; laneOffset: number }[] = [];
+      const trailingCars: { type: string; distBehind: number; laneOffset: number; isOncoming?: boolean }[] = [];
       const pz = this.player.z;
       const totalSegs = this.road.totalSegments;
       const playerSegIdx = Math.floor(pz / ROAD.SEGMENT_LENGTH);
 
-      for (let offset = -1; offset >= -14; offset--) {
+      for (let offset = 0; offset >= -14; offset--) {
         const sIdx = (playerSegIdx + offset + totalSegs) % totalSegs;
         const seg = this.road.segments[sIdx];
         if (!seg) continue;
         for (const sp of seg.sprites) {
-          if (typeof sp.type === 'string' && sp.type.startsWith('TRAFFIC_')) {
+          if (
+            typeof sp.type === 'string' &&
+            sp.type.startsWith('TRAFFIC_') &&
+            sp.type !== 'TRAFFIC_LIGHT_GANTRY'
+          ) {
             const spZ = seg.p1.z + (sp.zOffset || 0);
             let dist = pz - spZ;
             if (dist < 0) dist += this.road.trackLength;

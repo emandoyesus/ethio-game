@@ -1,12 +1,23 @@
 import * as THREE from 'three';
 import type { RouteStage } from './types';
 
-export type CameraMode = 'CHASE' | 'HOOD' | 'TOP_DOWN';
+export type CameraMode = 'CHASE' | 'DRIVER' | 'HOOD' | 'TOP_DOWN';
+
+export interface MirrorViewportRect {
+  nx: number;
+  ny: number;
+  nw: number;
+  nh: number;
+}
 
 export class Renderer3D {
   public scene: THREE.Scene;
   public camera: THREE.PerspectiveCamera;
+  public mirrorCamera: THREE.PerspectiveCamera;
   public renderer: THREE.WebGLRenderer;
+  private mirrorRenderTarget: THREE.WebGLRenderTarget;
+  private mirrorQuadScene: THREE.Scene;
+  private mirrorQuadCamera: THREE.OrthographicCamera;
 
   public ambientLight: THREE.AmbientLight;
   public hemiLight: THREE.HemisphereLight;
@@ -35,6 +46,27 @@ export class Renderer3D {
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 2000);
     this.camera.position.set(0, 4.5, -10);
     this.camera.lookAt(0, 1.2, 20);
+
+    // Real Rearview Mirror Camera (wide 4:1 aspect, crisp 25° vertical FOV ≈ 90° horizontal FOV)
+    this.mirrorCamera = new THREE.PerspectiveCamera(25, 212 / 46, 0.2, 700);
+    this.mirrorRenderTarget = new THREE.WebGLRenderTarget(512, 128, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter
+    });
+    // Flip horizontally so left/right matches an optical rearview mirror
+    this.mirrorRenderTarget.texture.wrapS = THREE.RepeatWrapping;
+    this.mirrorRenderTarget.texture.repeat.x = -1;
+    this.mirrorRenderTarget.texture.offset.x = 1;
+
+    this.mirrorQuadScene = new THREE.Scene();
+    this.mirrorQuadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const mirrorQuadGeo = new THREE.PlaneGeometry(2, 2);
+    const mirrorQuadMat = new THREE.MeshBasicMaterial({
+      map: this.mirrorRenderTarget.texture,
+      depthTest: false,
+      depthWrite: false
+    });
+    this.mirrorQuadScene.add(new THREE.Mesh(mirrorQuadGeo, mirrorQuadMat));
 
     // WebGL Renderer with High-DPI support, Soft PCF Shadows & ACES Filmic Tone Mapping
     this.renderer = new THREE.WebGLRenderer({
@@ -425,7 +457,45 @@ export class Renderer3D {
     }, 90);
   }
 
-  public render() {
+  public render(mirrorRect?: MirrorViewportRect | null) {
+    this.renderer.setRenderTarget(null);
+    this.renderer.setScissorTest(false);
+    const size = new THREE.Vector2();
+    this.renderer.getSize(size);
+    this.renderer.setViewport(0, 0, size.x, size.y);
     this.renderer.render(this.scene, this.camera);
+
+    if (mirrorRect && mirrorRect.nw > 0 && mirrorRect.nh > 0) {
+      const targetAspect = (mirrorRect.nw * size.x) / Math.max(1, mirrorRect.nh * size.y);
+      if (Math.abs(this.mirrorCamera.aspect - targetAspect) > 0.01) {
+        this.mirrorCamera.aspect = targetAspect;
+        this.mirrorCamera.updateProjectionMatrix();
+      }
+
+      // Render rear-facing 3D view into offscreen target (hide cockpit interior so it doesn't block mirror)
+      const prevCockpitVisible = this.cockpitGroup.visible;
+      this.cockpitGroup.visible = false;
+      this.renderer.setRenderTarget(this.mirrorRenderTarget);
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.mirrorCamera);
+      this.renderer.setRenderTarget(null);
+      this.cockpitGroup.visible = prevCockpitVisible;
+
+      // Composite horizontally flipped mirror texture into the mirror glass viewport
+      const vx = mirrorRect.nx * size.x;
+      const vw = mirrorRect.nw * size.x;
+      const vh = mirrorRect.nh * size.y;
+      const vy = size.y - (mirrorRect.ny + mirrorRect.nh) * size.y;
+
+      const prevAutoClear = this.renderer.autoClear;
+      this.renderer.autoClear = false;
+      this.renderer.setViewport(vx, vy, vw, vh);
+      this.renderer.setScissor(vx, vy, vw, vh);
+      this.renderer.setScissorTest(true);
+      this.renderer.render(this.mirrorQuadScene, this.mirrorQuadCamera);
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, size.x, size.y);
+      this.renderer.autoClear = prevAutoClear;
+    }
   }
 }
