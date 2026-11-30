@@ -93,13 +93,12 @@ export class Track3D {
     let curX = 0;
     let dx = 0;
     const segLength3D = 6.0; // 6 meters per segment in 3D world space
-    const elevationScale = 0.005; // Realistic smooth highway grade (~4-6%)
 
     for (let i = 0; i < total; i++) {
       const seg = segments[i];
       curX += dx * 0.08;
       dx += seg.curve;
-      const y = seg.p1.y * elevationScale;
+      const y = 0; // Keep city grid on a unified level ground plane so no buildings or roads float
       const z = i * segLength3D;
       this.spinePoints.push(new THREE.Vector3(curX, y, z));
     }
@@ -1226,7 +1225,7 @@ export class Track3D {
       let dist = c.trackZ - playerZ;
       if (dist < -totalTrackZ / 2) dist += totalTrackZ;
       if (dist > totalTrackZ / 2) dist -= totalTrackZ;
-      if (dist < -1500 || dist > 18000) {
+      if (dist < -8000 || dist > 18000) {
         c.mesh.visible = false;
         continue;
       }
@@ -1246,7 +1245,7 @@ export class Track3D {
       let dist = w.trackZ - playerZ;
       if (dist < -totalTrackZ / 2) dist += totalTrackZ;
       if (dist > totalTrackZ / 2) dist -= totalTrackZ;
-      if (dist < -1500 || dist > 16000) {
+      if (dist < -8000 || dist > 16000) {
         w.mesh.visible = false;
         continue;
       }
@@ -1279,7 +1278,7 @@ export class Track3D {
         const crossPos = pt.pos.clone()
           .addScaledVector(pt.normal, cv.crossX)
           .addScaledVector(pt.tangent, cv.laneZ);
-        crossPos.y += 0.05;
+        crossPos.y += 0.09;
         cv.mesh3d.position.copy(crossPos);
 
         const crossDir = pt.normal.clone().multiplyScalar(cv.direction);
@@ -1307,9 +1306,10 @@ export class Track3D {
         if (dist < -totalTrackZ / 2) dist += totalTrackZ;
         if (dist > totalTrackZ / 2) dist -= totalTrackZ;
 
-        // View frustum draw distance (~330m ahead for buildings, 270m for entities)
+        // View frustum draw distance (~330m ahead / ~210m behind for buildings, ~150m behind for entities)
         const maxDrawDist = mesh.userData.isBuilding ? 22000 : 18000;
-        if (dist < -1500 || dist > maxDrawDist) {
+        const minDrawDist = mesh.userData.isBuilding ? -14000 : -10000;
+        if (dist < minDrawDist || dist > maxDrawDist) {
           mesh.visible = false;
           continue;
         }
@@ -1367,7 +1367,7 @@ export class Track3D {
             wavingArm.rotation.z = 2.45 + Math.sin(now * 0.008 + spriteZ * 0.02) * 0.28;
           }
         } else {
-          worldPos.y += 0.02;
+          worldPos.y += 0.09;
           mesh.position.copy(worldPos);
         }
       }

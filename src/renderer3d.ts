@@ -336,17 +336,18 @@ export class Renderer3D {
   public update(
     playerPos: THREE.Vector3,
     tangent: THREE.Vector3,
-    normal: THREE.Vector3,
+    _normal: THREE.Vector3,
     playerSpeedRatio: number,
     steerAngle: number,
     bounce: number,
     dt: number,
-    isBoosting: boolean = false
+    isBoosting: boolean = false,
+    pitch: number = 0
   ) {
     // 1. Keep Terrain, Sky Dome, Mountains, Sun Disc & Sun Light Centered Around Player
-    this.terrainMesh.position.set(playerPos.x, playerPos.y - 1.2, playerPos.z);
+    this.terrainMesh.position.set(playerPos.x, -0.02, playerPos.z);
     this.skyDome.position.copy(playerPos);
-    this.mountainRing.position.set(playerPos.x, playerPos.y - 4, playerPos.z);
+    this.mountainRing.position.set(playerPos.x, -4, playerPos.z);
     this.celestialDisc.position.set(playerPos.x + 280, playerPos.y + 320, playerPos.z + 950);
     this.celestialDisc.lookAt(this.camera.position);
 
