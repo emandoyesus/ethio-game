@@ -5,17 +5,17 @@ import type { VehicleId } from './types';
 
 // Materials cache to maximize performance and batching
 export const materials = {
-  minibusBlue: new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.35, metalness: 0.25 }),
-  minibusWhite: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
-  ladaBlue: new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.3, metalness: 0.3 }),
-  bajajBlue: new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }),
-  isuzuOrange: new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5 }),
-  policeWhite: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.3 }),
-  policeBlue: new THREE.MeshStandardMaterial({ color: 0x1e40af, roughness: 0.3 }),
+  minibusBlue: new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.28, metalness: 0.25, clearcoat: 0.75, clearcoatRoughness: 0.14 }),
+  minibusWhite: new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.3, clearcoat: 0.65, clearcoatRoughness: 0.16 }),
+  ladaBlue: new THREE.MeshPhysicalMaterial({ color: 0x2563eb, roughness: 0.26, metalness: 0.3, clearcoat: 0.75, clearcoatRoughness: 0.14 }),
+  bajajBlue: new THREE.MeshPhysicalMaterial({ color: 0x0284c7, roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.18 }),
+  isuzuOrange: new THREE.MeshPhysicalMaterial({ color: 0xea580c, roughness: 0.38, clearcoat: 0.45, clearcoatRoughness: 0.22 }),
+  policeWhite: new THREE.MeshPhysicalMaterial({ color: 0xf1f5f9, roughness: 0.25, clearcoat: 0.75, clearcoatRoughness: 0.12 }),
+  policeBlue: new THREE.MeshPhysicalMaterial({ color: 0x1e40af, roughness: 0.28, clearcoat: 0.7, clearcoatRoughness: 0.14 }),
 
-  glass: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.85 }),
-  rubber: new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 }),
-  hubcap: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.15 }),
+  glass: new THREE.MeshPhysicalMaterial({ color: 0x0b1322, roughness: 0.06, metalness: 0.9, clearcoat: 1.0, clearcoatRoughness: 0.05 }),
+  rubber: new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.92 }),
+  hubcap: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.88, roughness: 0.16 }),
   chrome: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.95, roughness: 0.1 }),
 
   headlightOn: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff59d, emissiveIntensity: 2.5 }),
@@ -117,6 +117,26 @@ export interface TrafficLight3DModel {
   setState: (state: 'GREEN' | 'YELLOW' | 'RED') => void;
 }
 
+// Shared realistic tire + alloy rim + lug hub helper
+function createRealisticWheel(radius: number, width: number): THREE.Mesh {
+  const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 20);
+  tireGeo.rotateZ(Math.PI / 2);
+  const wheel = new THREE.Mesh(tireGeo, materials.rubber);
+  wheel.castShadow = true;
+
+  const rimGeo = new THREE.CylinderGeometry(radius * 0.56, radius * 0.56, width + 0.016, 16);
+  rimGeo.rotateZ(Math.PI / 2);
+  const rim = new THREE.Mesh(rimGeo, materials.hubcap);
+  wheel.add(rim);
+
+  const hubGeo = new THREE.CylinderGeometry(radius * 0.2, radius * 0.2, width + 0.03, 12);
+  hubGeo.rotateZ(Math.PI / 2);
+  const hub = new THREE.Mesh(hubGeo, materials.chrome);
+  wheel.add(hub);
+
+  return wheel;
+}
+
 // 1. Toyota HiAce Blue Minibus Taxi (The iconic Addis workhorse)
 export function createMinibus3D(isPlayer: boolean = false): Vehicle3DModel {
   const group = new THREE.Group();
@@ -210,14 +230,22 @@ export function createMinibus3D(isPlayer: boolean = false): Vehicle3DModel {
   rearBumper.position.set(0, 0.45, -2.42);
   group.add(rearBumper);
 
-  // Headlights (Only player vehicle gets active dynamic SpotLights to preserve high 60 FPS)
-  const hlGeo = new THREE.BoxGeometry(0.35, 0.22, 0.1);
+  // Front Radiator Grille & Beltline Trim
+  const grille = new THREE.Mesh(new RoundedBoxGeometry(1.12, 0.32, 0.08, 1, 0.02), materials.rubber);
+  grille.position.set(0, 0.76, 2.41);
+  group.add(grille);
+  const grilleBar = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.04, 0.09), materials.chrome);
+  grilleBar.position.set(0, 0.78, 2.42);
+  group.add(grilleBar);
+
+  // Headlights (sleek recessed housings; player gets active dynamic SpotLights)
+  const hlGeo = new RoundedBoxGeometry(0.36, 0.2, 0.08, 1, 0.03);
   const leftHL = new THREE.Mesh(hlGeo, materials.headlightOn);
-  leftHL.position.set(-0.75, 0.78, 2.42);
+  leftHL.position.set(-0.78, 0.78, 2.41);
   group.add(leftHL);
 
   const rightHL = new THREE.Mesh(hlGeo, materials.headlightOn);
-  rightHL.position.set(0.75, 0.78, 2.42);
+  rightHL.position.set(0.78, 0.78, 2.41);
   group.add(rightHL);
 
   const headlights: THREE.SpotLight[] = [];
@@ -261,29 +289,19 @@ export function createMinibus3D(isPlayer: boolean = false): Vehicle3DModel {
   rightTL.position.set(0.85, 0.84, -2.42);
   group.add(rightTL);
 
-  // 4 Wheels
-  const wheelGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.32, 16);
-  wheelGeo.rotateZ(Math.PI / 2);
-
+  // 4 Realistic Wheels
   const wPositions = [
-    [-1.08, 0.4, 1.45],
-    [1.08, 0.4, 1.45],
-    [-1.08, 0.4, -1.45],
-    [1.08, 0.4, -1.45]
+    [-1.06, 0.4, 1.45],
+    [1.06, 0.4, 1.45],
+    [-1.06, 0.4, -1.45],
+    [1.06, 0.4, -1.45]
   ];
 
   wPositions.forEach(p => {
-    const wheel = new THREE.Mesh(wheelGeo, materials.rubber);
+    const wheel = createRealisticWheel(0.4, 0.3);
     wheel.position.set(p[0], p[1], p[2]);
-    wheel.castShadow = true;
     group.add(wheel);
     wheels.push(wheel);
-
-    // Hubcap
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.33, 12), materials.hubcap);
-    cap.rotateZ(Math.PI / 2);
-    cap.position.set(p[0], p[1], p[2]);
-    group.add(cap);
   });
 
   // Turn Signal Blinkers
@@ -345,6 +363,23 @@ export function createLada3D(isPlayer: boolean = false): Vehicle3DModel {
   rearGlass.rotation.x = 0.32;
   group.add(rearGlass);
 
+  // Side Windows & Chrome Bumpers & Grille
+  const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.46, 2.0), materials.glass);
+  sideGlass.position.set(0, 1.32, -0.2);
+  group.add(sideGlass);
+
+  const ladaFrontBumper = new THREE.Mesh(new RoundedBoxGeometry(1.88, 0.18, 0.16, 1, 0.04), materials.chrome);
+  ladaFrontBumper.position.set(0, 0.42, 2.24);
+  group.add(ladaFrontBumper);
+
+  const ladaRearBumper = new THREE.Mesh(new RoundedBoxGeometry(1.88, 0.18, 0.16, 1, 0.04), materials.chrome);
+  ladaRearBumper.position.set(0, 0.42, -2.24);
+  group.add(ladaRearBumper);
+
+  const ladaGrille = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.24, 0.06), materials.rubber);
+  ladaGrille.position.set(0, 0.72, 2.2);
+  group.add(ladaGrille);
+
   // Yellow Roof Taxi Sign
   const taxiSign = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.28), materials.gold);
   taxiSign.position.set(0, 1.78, -0.2);
@@ -392,51 +427,47 @@ export function createLada3D(isPlayer: boolean = false): Vehicle3DModel {
     });
   }
 
-  // 4 Wheels
-  const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.26, 16);
-  wheelGeo.rotateZ(Math.PI / 2);
-
+  // 4 Realistic Wheels
   const wPositions = [
-    [-0.95, 0.35, 1.35],
-    [0.95, 0.35, 1.35],
-    [-0.95, 0.35, -1.35],
-    [0.95, 0.35, -1.35]
+    [-0.92, 0.35, 1.35],
+    [0.92, 0.35, 1.35],
+    [-0.92, 0.35, -1.35],
+    [0.92, 0.35, -1.35]
   ];
 
   wPositions.forEach(p => {
-    const wheel = new THREE.Mesh(wheelGeo, materials.rubber);
+    const wheel = createRealisticWheel(0.35, 0.26);
     wheel.position.set(p[0], p[1], p[2]);
-    wheel.castShadow = true;
     group.add(wheel);
     wheels.push(wheel);
   });
 
   // Taillights
-  const tlGeo = new THREE.BoxGeometry(0.24, 0.22, 0.08);
+  const tlGeo = new THREE.BoxGeometry(0.26, 0.18, 0.08);
   const leftTL = new THREE.Mesh(tlGeo, materials.taillight);
-  leftTL.position.set(-0.7, 0.68, -2.12);
+  leftTL.position.set(-0.68, 0.68, -2.2);
   group.add(leftTL);
 
   const rightTL = new THREE.Mesh(tlGeo, materials.taillight);
-  rightTL.position.set(0.7, 0.68, -2.12);
+  rightTL.position.set(0.68, 0.68, -2.2);
   group.add(rightTL);
 
-  // Turn Signal Blinkers
-  const blinkerGeo = new THREE.BoxGeometry(0.18, 0.18, 0.08);
+  // Turn Signal Blinkers (flush with Lada fenders)
+  const blinkerGeo = new THREE.BoxGeometry(0.14, 0.12, 0.08);
   const leftFB = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  leftFB.position.set(-1.0, 0.78, 2.42);
+  leftFB.position.set(-0.82, 0.66, 2.2);
   group.add(leftFB);
 
   const leftRB = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  leftRB.position.set(-1.0, 0.84, -2.42);
+  leftRB.position.set(-0.84, 0.68, -2.2);
   group.add(leftRB);
 
   const rightFB = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  rightFB.position.set(1.0, 0.78, 2.42);
+  rightFB.position.set(0.82, 0.66, 2.2);
   group.add(rightFB);
 
   const rightRB = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  rightRB.position.set(1.0, 0.84, -2.42);
+  rightRB.position.set(0.84, 0.68, -2.2);
   group.add(rightRB);
 
   return {
@@ -528,12 +559,36 @@ export function createIsuzu3D(isPlayer: boolean = false): Vehicle3DModel {
   cab.castShadow = true;
   group.add(cab);
 
+  // Cab Windshield, Grille, Bumper & Headlights
+  const isuzuGlass = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.68, 0.08), materials.glass);
+  isuzuGlass.position.set(0, 1.78, 2.79);
+  isuzuGlass.rotation.x = -0.14;
+  group.add(isuzuGlass);
+
+  const isuzuSideGlass = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.6, 1.1), materials.glass);
+  isuzuSideGlass.position.set(0, 1.78, 1.9);
+  group.add(isuzuSideGlass);
+
+  const isuzuGrille = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.36, 0.08), materials.rubber);
+  isuzuGrille.position.set(0, 1.08, 2.8);
+  group.add(isuzuGrille);
+
+  const isuzuBumper = new THREE.Mesh(new RoundedBoxGeometry(2.36, 0.28, 0.22, 1, 0.05), materials.chrome);
+  isuzuBumper.position.set(0, 0.52, 2.84);
+  group.add(isuzuBumper);
+
+  const ihlGeo = new RoundedBoxGeometry(0.32, 0.22, 0.08, 1, 0.03);
+  [-0.86, 0.86].forEach(hx => {
+    const hl = new THREE.Mesh(ihlGeo, materials.headlightOn);
+    hl.position.set(hx, 0.94, 2.81);
+    group.add(hl);
+  });
+
   const box = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.2, 4.6), materials.clay);
   box.position.set(0, 1.85, -1.4);
   box.castShadow = true;
   group.add(box);
 
-  const wheelGeo = new THREE.CylinderGeometry(0.48, 0.48, 0.36, 16).rotateZ(Math.PI / 2);
   [
     [-1.2, 0.48, 1.9],
     [1.2, 0.48, 1.9],
@@ -542,7 +597,7 @@ export function createIsuzu3D(isPlayer: boolean = false): Vehicle3DModel {
     [-1.2, 0.48, -2.5],
     [1.2, 0.48, -2.5]
   ].forEach(p => {
-    const w = new THREE.Mesh(wheelGeo, materials.rubber);
+    const w = createRealisticWheel(0.48, 0.34);
     w.position.set(p[0], p[1], p[2]);
     group.add(w);
     wheels.push(w);
@@ -579,32 +634,31 @@ export function createIsuzu3D(isPlayer: boolean = false): Vehicle3DModel {
     });
   }
 
-  // Taillights
-  const tlGeo = new THREE.BoxGeometry(0.24, 0.22, 0.08);
+  // Taillights & Blinkers (mounted on rear cargo frame & front cab corners)
+  const tlGeo = new THREE.BoxGeometry(0.32, 0.2, 0.08);
   const leftTL = new THREE.Mesh(tlGeo, materials.taillight);
-  leftTL.position.set(-0.7, 0.68, -2.12);
+  leftTL.position.set(-0.88, 0.72, -3.72);
   group.add(leftTL);
 
   const rightTL = new THREE.Mesh(tlGeo, materials.taillight);
-  rightTL.position.set(0.7, 0.68, -2.12);
+  rightTL.position.set(0.88, 0.72, -3.72);
   group.add(rightTL);
 
-  // Turn Signal Blinkers
-  const blinkerGeo = new THREE.BoxGeometry(0.18, 0.18, 0.08);
+  const blinkerGeo = new THREE.BoxGeometry(0.18, 0.16, 0.08);
   const leftFB = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  leftFB.position.set(-1.0, 0.78, 2.42);
+  leftFB.position.set(-1.08, 0.94, 2.81);
   group.add(leftFB);
 
   const leftRB = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  leftRB.position.set(-1.0, 0.84, -2.42);
+  leftRB.position.set(-1.12, 0.72, -3.72);
   group.add(leftRB);
 
   const rightFB = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  rightFB.position.set(1.0, 0.78, 2.42);
+  rightFB.position.set(1.08, 0.94, 2.81);
   group.add(rightFB);
 
   const rightRB = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  rightRB.position.set(1.0, 0.84, -2.42);
+  rightRB.position.set(1.12, 0.72, -3.72);
   group.add(rightRB);
 
   return {
