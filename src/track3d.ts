@@ -175,6 +175,68 @@ export class Track3D {
     return { pos, tangent, normal };
   }
 
+  public projectWorldPoint(
+    worldX: number,
+    worldZ: number,
+    hintTrackZ?: number
+  ): { trackZ: number; roadX: number; pos: THREE.Vector3; tangent: THREE.Vector3; normal: THREE.Vector3 } {
+    const count = this.spinePoints.length;
+    if (count < 2) {
+      return {
+        trackZ: 0,
+        roadX: worldX / 9.0,
+        pos: new THREE.Vector3(0, 0, 0),
+        tangent: new THREE.Vector3(0, 0, 1),
+        normal: new THREE.Vector3(-1, 0, 0)
+      };
+    }
+
+    let bestIdx = 0;
+    let bestT = 0;
+    let bestDistSq = Infinity;
+
+    const scanRange = (startIdx: number, endIdx: number) => {
+      for (let i = startIdx; i <= endIdx; i++) {
+        const p0 = this.spinePoints[i];
+        const p1 = this.spinePoints[i + 1];
+        const abx = p1.x - p0.x;
+        const abz = p1.z - p0.z;
+        const abLenSq = abx * abx + abz * abz;
+        let t = 0;
+        if (abLenSq > 1e-6) {
+          t = Math.max(0, Math.min(1, ((worldX - p0.x) * abx + (worldZ - p0.z) * abz) / abLenSq));
+        }
+        const px = p0.x + abx * t;
+        const pz = p0.z + abz * t;
+        const dx = worldX - px;
+        const dz = worldZ - pz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+          bestT = t;
+        }
+      }
+    };
+
+    if (hintTrackZ !== undefined) {
+      const hintIdx = Math.max(0, Math.min(count - 2, Math.floor(hintTrackZ / ROAD.SEGMENT_LENGTH)));
+      scanRange(Math.max(0, hintIdx - 50), Math.min(count - 2, hintIdx + 50));
+    } else {
+      scanRange(0, count - 2);
+    }
+
+    const p0 = this.spinePoints[bestIdx];
+    const p1 = this.spinePoints[bestIdx + 1];
+    const pos = new THREE.Vector3().lerpVectors(p0, p1, bestT);
+    const tangent = new THREE.Vector3().lerpVectors(this.spineTangents[bestIdx], this.spineTangents[bestIdx + 1], bestT).normalize();
+    const normal = new THREE.Vector3().lerpVectors(this.spineNormals[bestIdx], this.spineNormals[bestIdx + 1], bestT).normalize();
+    const roadX = ((worldX - pos.x) * normal.x + (worldZ - pos.z) * normal.z) / 9.0;
+    const trackZ = (bestIdx + bestT) * ROAD.SEGMENT_LENGTH;
+
+    return { trackZ, roadX, pos, tangent, normal };
+  }
+
   private buildRoadRibbon(segments: any[], stage: RouteStage) {
     const count = this.spinePoints.length;
     const roadHalfWidth = 9.0; // 18m wide (3 lanes)
