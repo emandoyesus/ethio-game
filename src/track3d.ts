@@ -49,6 +49,8 @@ export class Track3D {
   public spinePoints: THREE.Vector3[] = [];
   public spineNormals: THREE.Vector3[] = [];
   public spineTangents: THREE.Vector3[] = [];
+  public avenueOffsets: number[] = [-240, -120, 120, 240];
+  public avenuePoints: THREE.Vector3[][] = [];
 
   private lrtTrains: { mesh: THREE.Object3D; dir: number; offset: number }[] = [];
   private lrtProgress: number = 0;
@@ -814,9 +816,9 @@ export class Track3D {
     const towerSites: { pos: THREE.Vector3; rotY: number; sx: number; sy: number; sz: number }[] = [];
     const houseSites: { pos: THREE.Vector3; rotY: number; sx: number; sy: number; sz: number }[] = [];
 
-    const maxSeg = stage.id === 3 ? Math.floor(count * 0.52) : count - 15;
     const isNearInter = (idx: number) =>
       road.intersections.some(inter => Math.abs(inter.segmentIndex - idx) <= 8);
+    const isCrossCorridor = (idx: number) => Math.min(idx % 36, 36 - (idx % 36)) <= 4;
 
     // Deterministic pseudo-random helper so blocks look organic and consistent
     const hash = (n: number) => {
@@ -824,10 +826,8 @@ export class Track3D {
       return s - Math.floor(s);
     };
 
-    for (let i = 10; i < maxSeg; i += 4) {
-      if (isNearInter(i)) continue;
-      // Leave cross-street corridors every ~24 segments
-      if (i % 24 < 3) continue;
+    for (let i = 2; i < count - 2; i += 4) {
+      if (isNearInter(i) || isCrossCorridor(i)) continue;
 
       const pt = this.spinePoints[i];
       const normal = this.spineNormals[i];
@@ -838,15 +838,15 @@ export class Track3D {
         const r1 = hash(i * 3 + side);
         const r2 = hash(i * 7 + side * 13);
 
-        // Row 2 (42m - 68m from road center): Mid-rise apartments & neighborhood houses
+        // City Block Band 1 (40m - 92m): strictly between main highway (0..22m) and inner avenue (110..130m)
         if (r1 > 0.18) {
-          const dist2 = 42 + r2 * 24;
-          const pos2 = pt.clone().addScaledVector(normal, side * dist2);
-          const jitterRot = baseRot + (r1 - 0.5) * 0.22;
+          const dist1 = 40 + r2 * 52;
+          const pos1 = pt.clone().addScaledVector(normal, side * dist1);
+          const jitterRot = baseRot + (r1 - 0.5) * 0.16;
 
           if (stage.id === 3 || (stage.id === 1 && r1 > 0.65)) {
             houseSites.push({
-              pos: pos2,
+              pos: pos1,
               rotY: jitterRot,
               sx: 0.9 + r2 * 0.45,
               sy: 0.85 + r1 * 0.4,
@@ -854,37 +854,64 @@ export class Track3D {
             });
           } else {
             midRiseSites.push({
-              pos: pos2,
+              pos: pos1,
               rotY: jitterRot,
-              sx: 0.85 + r2 * 0.55,
+              sx: 0.85 + r2 * 0.5,
               sy: 0.8 + r1 * 1.1,
-              sz: 0.85 + r1 * 0.5
+              sz: 0.85 + r1 * 0.45
             });
           }
         }
 
-        // Row 3 (74m - 116m from road center): Deeper city blocks & glass skyline towers
-        if (r2 > 0.25) {
-          const dist3 = 74 + r1 * 38;
-          const pos3 = pt.clone().addScaledVector(normal, side * dist3);
-          const jitterRot = baseRot + (r2 - 0.5) * 0.28;
+        // City Block Band 2 (146m - 210m): strictly between inner avenue (110..130m) and outer avenue (230..250m)
+        if (r2 > 0.22) {
+          const dist2 = 146 + r1 * 64;
+          const pos2 = pt.clone().addScaledVector(normal, side * dist2);
+          const jitterRot = baseRot + (r2 - 0.5) * 0.18;
 
           if (stage.id !== 3 && r2 > 0.52) {
             towerSites.push({
-              pos: pos3,
+              pos: pos2,
               rotY: jitterRot,
-              sx: 0.9 + r1 * 0.6,
+              sx: 0.9 + r1 * 0.55,
               sy: 1.0 + r2 * 1.45,
-              sz: 0.9 + r2 * 0.55
+              sz: 0.9 + r2 * 0.5
             });
           } else {
             midRiseSites.push({
-              pos: pos3,
+              pos: pos2,
               rotY: jitterRot,
-              sx: 1.0 + r1 * 0.6,
+              sx: 1.0 + r1 * 0.55,
               sy: 0.7 + r2 * 0.9,
-              sz: 1.0 + r2 * 0.5
+              sz: 1.0 + r2 * 0.45
             });
+          }
+        }
+
+        // City Block Band 3 (266m - 320m): strictly outside outer avenue (230..250m)
+        if (i % 8 === 2) {
+          const rb = hash(i * 11 + side * 19 + 37);
+          if (rb >= 0.22) {
+            const dist3 = 266 + rb * 54;
+            const pos3 = pt.clone().addScaledVector(normal, side * dist3);
+            const outerRot = baseRot + (rb - 0.5) * 0.18;
+            if (stage.id === 3 || rb > 0.55) {
+              houseSites.push({
+                pos: pos3,
+                rotY: outerRot,
+                sx: 1.0 + rb * 0.5,
+                sy: 0.9 + rb * 0.45,
+                sz: 1.0 + rb * 0.5
+              });
+            } else {
+              midRiseSites.push({
+                pos: pos3,
+                rotY: outerRot,
+                sx: 1.0 + rb * 0.55,
+                sy: 0.75 + rb * 1.05,
+                sz: 1.0 + rb * 0.5
+              });
+            }
           }
         }
       }
@@ -949,6 +976,8 @@ export class Track3D {
         if (!sites.length) continue;
         const bodies = new THREE.InstancedMesh(boxGeo, mat, sites.length);
         const roofs = new THREE.InstancedMesh(roofGeo, materials.bldgDarkTrim, sites.length);
+        bodies.frustumCulled = false;
+        roofs.frustumCulled = false;
         sites.forEach((s, idx) => {
           dummy.position.set(s.pos.x, s.pos.y + 7 * s.sy, s.pos.z);
           dummy.rotation.set(0, s.rotY, 0);
@@ -983,6 +1012,8 @@ export class Track3D {
         if (!sites.length) continue;
         const towers = new THREE.InstancedMesh(towerGeo, mat, sites.length);
         const crowns = new THREE.InstancedMesh(crownGeo, materials.bldgDarkTrim, sites.length);
+        towers.frustumCulled = false;
+        crowns.frustumCulled = false;
         sites.forEach((s, idx) => {
           dummy.position.set(s.pos.x, s.pos.y + 15 * s.sy, s.pos.z);
           dummy.rotation.set(0, s.rotY, 0);
@@ -1005,6 +1036,8 @@ export class Track3D {
       const hRoofGeo = new THREE.ConeGeometry(6.6, 2.2, 4);
       const hBodies = new THREE.InstancedMesh(hBodyGeo, materials.bldgStuccoCream, houseSites.length);
       const hRoofs = new THREE.InstancedMesh(hRoofGeo, materials.bldgRoofRed, houseSites.length);
+      hBodies.frustumCulled = false;
+      hRoofs.frustumCulled = false;
       houseSites.forEach((s, idx) => {
         dummy.position.set(s.pos.x, s.pos.y + 2.1 * s.sy, s.pos.z);
         dummy.rotation.set(0, s.rotY, 0);
@@ -1023,20 +1056,150 @@ export class Track3D {
   }
 
   private buildIntersectionCrossroads(road: RoadManager) {
+    // Procedural 2-lane city street texture: grained asphalt, tire tracks, white edge lines & dashed yellow center
+    const makeStreetTex = (repeatY: number) => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#1b222e';
+      ctx.fillRect(0, 0, 256, 256);
+
+      // Tire wear tracks
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      ctx.fillRect(46, 0, 32, 256);
+      ctx.fillRect(178, 0, 32, 256);
+
+      // Asphalt aggregate grain
+      for (let i = 0; i < 900; i++) {
+        const gx = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+        const gy = (Math.sin(i * 78.233) * 43758.5453) % 1;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
+        ctx.fillRect(Math.abs(gx) * 256, Math.abs(gy) * 256, 2, 2);
+      }
+
+      // White edge lines
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.78)';
+      ctx.fillRect(8, 0, 5, 256);
+      ctx.fillRect(243, 0, 5, 256);
+
+      // Dashed yellow center line
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(125, 16, 6, 112);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, repeatY);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+
+    const crossStreetMat = new THREE.MeshStandardMaterial({
+      map: makeStreetTex(28),
+      roughness: 0.85,
+      metalness: 0.05,
+      side: THREE.DoubleSide
+    });
+    const sidewalkMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.92,
+      side: THREE.DoubleSide
+    });
+
+    const crossRoadGeo = new THREE.PlaneGeometry(16.0, 496.0);
+    crossRoadGeo.rotateX(-Math.PI / 2);
+    // Solid 3D sidewalk & roadbed slab (1.4m deep) so cross-streets never float above the terrain
+    const sidewalkGeo = new THREE.BoxGeometry(21.0, 1.4, 496.0);
+
+    const addCrossroadAt = (pos: THREE.Vector3, normal: THREE.Vector3) => {
+      const sidewalkMesh = new THREE.Mesh(sidewalkGeo, sidewalkMat);
+      sidewalkMesh.position.copy(pos);
+      sidewalkMesh.position.y -= 0.642; // top face at pos.y + 0.058, base buried at pos.y - 1.342
+      sidewalkMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      this.roadGroup.add(sidewalkMesh);
+
+      const crossRoadMesh = new THREE.Mesh(crossRoadGeo, crossStreetMat);
+      crossRoadMesh.position.copy(pos);
+      crossRoadMesh.position.y += 0.074;
+      crossRoadMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      this.roadGroup.add(crossRoadMesh);
+    };
+
     for (const inter of road.intersections) {
       const pt = this.getPointAtZ(inter.zStopLine + ROAD.SEGMENT_LENGTH * 2);
-      const crossRoadGeo = new THREE.PlaneGeometry(16.0, 78.0);
-      crossRoadGeo.rotateX(-Math.PI / 2);
-      const crossRoadMat = new THREE.MeshStandardMaterial({
-        color: 0x181e28,
-        roughness: 0.8,
-        side: THREE.DoubleSide
-      });
-      const crossRoadMesh = new THREE.Mesh(crossRoadGeo, crossRoadMat);
-      crossRoadMesh.position.copy(pt.pos);
-      crossRoadMesh.position.y += 0.05;
-      crossRoadMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), pt.normal);
-      this.roadGroup.add(crossRoadMesh);
+      addCrossroadAt(pt.pos, pt.normal);
+    }
+
+    // Add district cross-streets every 36 segments connecting all parallel city avenues
+    for (let i = 36; i < this.spinePoints.length - 10; i += 36) {
+      if (road.intersections.some(inter => Math.abs(inter.segmentIndex - i) <= 8)) continue;
+      addCrossroadAt(this.spinePoints[i], this.spineNormals[i]);
+    }
+
+    // Build 4 parallel city avenues (-240m, -120m, +120m, +240m) with textured asphalt + sidewalks
+    this.avenuePoints = [];
+    const aveMat = new THREE.MeshStandardMaterial({
+      map: makeStreetTex(1),
+      roughness: 0.85,
+      metalness: 0.05,
+      side: THREE.DoubleSide
+    });
+    const step = 4;
+
+    for (const offsetM of this.avenueOffsets) {
+      const pts: THREE.Vector3[] = [];
+      const roadPos: number[] = [];
+      const roadUVs: number[] = [];
+      const roadIdx: number[] = [];
+      const walkPos: number[] = [];
+      const walkIdx: number[] = [];
+
+      for (let i = 0; i < this.spinePoints.length; i += step) {
+        const pt = this.spinePoints[i].clone().addScaledVector(this.spineNormals[i], offsetM);
+        pts.push(pt);
+        const nm = this.spineNormals[i];
+        const yRoad = pt.y + 0.072;
+        const yWalk = pt.y + 0.054;
+        const vCoord = i * 0.12;
+
+        const vBase = (pts.length - 1) * 2;
+        roadPos.push(pt.x - nm.x * 7.8, yRoad, pt.z - nm.z * 7.8);
+        roadPos.push(pt.x + nm.x * 7.8, yRoad, pt.z + nm.z * 7.8);
+        roadUVs.push(0, vCoord, 1, vCoord);
+
+        // 4 vertices per cross-section: outer-left skirt (-1.3m), sidewalk-left, sidewalk-right, outer-right skirt (-1.3m)
+        const wBase = (pts.length - 1) * 4;
+        const ySkirt = pt.y - 1.3;
+        walkPos.push(pt.x - nm.x * 12.2, ySkirt, pt.z - nm.z * 12.2);
+        walkPos.push(pt.x - nm.x * 10.3, yWalk, pt.z - nm.z * 10.3);
+        walkPos.push(pt.x + nm.x * 10.3, yWalk, pt.z + nm.z * 10.3);
+        walkPos.push(pt.x + nm.x * 12.2, ySkirt, pt.z + nm.z * 12.2);
+
+        if (pts.length > 1) {
+          const p = vBase - 2;
+          roadIdx.push(p, p + 1, p + 2, p + 1, p + 3, p + 2);
+          const wp = wBase - 4;
+          for (let s = 0; s < 3; s++) {
+            const a = wp + s, b = wp + s + 1, c = wp + 4 + s, d = wp + 4 + s + 1;
+            walkIdx.push(a, b, c, b, d, c);
+          }
+        }
+      }
+      this.avenuePoints.push(pts);
+
+      const wGeo = new THREE.BufferGeometry();
+      wGeo.setAttribute('position', new THREE.Float32BufferAttribute(walkPos, 3));
+      wGeo.setIndex(walkIdx);
+      wGeo.computeVertexNormals();
+      this.roadGroup.add(new THREE.Mesh(wGeo, sidewalkMat));
+
+      const rGeo = new THREE.BufferGeometry();
+      rGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
+      rGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUVs, 2));
+      rGeo.setIndex(roadIdx);
+      rGeo.computeVertexNormals();
+      this.roadGroup.add(new THREE.Mesh(rGeo, aveMat));
     }
   }
 
@@ -1069,7 +1232,14 @@ export class Track3D {
         });
       }
 
+      const onCrossCorridor =
+        (i >= 20 && Math.min(i % 36, 36 - (i % 36)) <= 4) ||
+        road.intersections.some(inter => Math.abs(inter.segmentIndex - i) <= 6);
+
       for (const sprite of seg.sprites) {
+        if (onCrossCorridor && typeof sprite.type === 'string' && sprite.type.startsWith('SCENERY_')) {
+          continue;
+        }
         const meshData = this.instantiateSpriteMesh(sprite, road);
         if (meshData) {
           if (sprite.type !== 'OBSTACLE_POTHOLE' && !sprite.type.startsWith('INTERSECTION_ARROW_')) {
