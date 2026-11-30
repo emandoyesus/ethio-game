@@ -29,8 +29,8 @@ export class GameEngine {
     typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
 
   public state: GameState = 'TITLE';
-  public gameMode: RacingLimitsGameMode = 'CAREER';
-  public trafficFlow: TrafficFlow = 'ONE_WAY';
+  public gameMode: RacingLimitsGameMode = 'FREE_RIDE';
+  public trafficFlow: TrafficFlow = 'TWO_WAY';
   public currentStageIndex: number = 0;
   public stage: RouteStage;
 
@@ -63,6 +63,12 @@ export class GameEngine {
   private lastImpact = new WeakMap<object, number>();
   private keyboardReverse = false;
   private lateralVelocity: number = 0;
+  private worldX: number = 0;
+  private worldZ: number = 0;
+  private worldHeading: number = 0;
+  private worldVelX: number = 0;
+  private worldVelZ: number = 0;
+  private nearRoadEnd: boolean = false;
 
   constructor(canvas3d: HTMLCanvasElement, canvasHud: HTMLCanvasElement) {
     this.canvas3d = canvas3d;
@@ -89,6 +95,7 @@ export class GameEngine {
     this.road.buildTrack(this.stage);
     this.renderer3d.setupStageEnvironment(this.stage);
     this.track3d.build(this.road, this.stage);
+    this.syncWorldPoseFromTrack();
 
     const initPt = this.track3d.getPointAtZ(0);
     this.playerModel.group.position.copy(initPt.pos);
@@ -509,6 +516,24 @@ export class GameEngine {
     this.road.buildTrack(this.stage, this.trafficFlow);
     this.renderer3d.setupStageEnvironment(this.stage);
     this.track3d.build(this.road, this.stage);
+    this.syncWorldPoseFromTrack();
+  }
+
+  private syncWorldPoseFromTrack() {
+    const pt = this.track3d.getPointAtZ(this.player.z);
+    const p = pt.pos.clone().addScaledVector(pt.normal, this.player.x * 9.0);
+    this.worldX = p.x;
+    this.worldZ = p.z;
+    this.worldHeading = Math.atan2(pt.tangent.x, pt.tangent.z);
+    this.worldVelX = 0;
+    this.worldVelZ = 0;
+    const hoodColors: Record<VehicleId, number> = {
+      MINIBUS: 0x0284c7,
+      LADA: 0x38bdf8,
+      BAJAJ: 0x1d4ed8,
+      ISUZU: 0xd97706
+    };
+    this.renderer3d.setCockpitVehicleColor(hoodColors[this.player.vehicleId] ?? 0x0284c7);
   }
 
   public restartGame() {
@@ -523,6 +548,7 @@ export class GameEngine {
     this.road.buildTrack(this.stage, this.trafficFlow);
     this.renderer3d.setupStageEnvironment(this.stage);
     this.track3d.build(this.road, this.stage);
+    this.syncWorldPoseFromTrack();
     this.timeLeft = this.stage.timeLimit;
     this.particles = [];
     this.lateralVelocity = 0;
@@ -548,6 +574,7 @@ export class GameEngine {
       this.road.buildTrack(this.stage, this.trafficFlow);
       this.renderer3d.setupStageEnvironment(this.stage);
       this.track3d.build(this.road, this.stage);
+      this.syncWorldPoseFromTrack();
       this.state = 'PLAYING';
     } else {
       this.restartGame();
@@ -701,7 +728,7 @@ export class GameEngine {
     const handbrake = !!this.keys['Space'];
     const up = !handbrake && !!(this.keys['arrowup'] || this.controls?.isGasHeld ||
       (forward && !forwardBrakes) || (backward && reversing));
-    const down = handbrake || pedalBrake || (backward && !reversing) || (forward && forwardBrakes) || (forward && backward);
+    const down = pedalBrake || (backward && !reversing) || (forward && forwardBrakes) || (forward && backward);
     const left = !!(this.keys['arrowleft'] || this.keys['a']);
     const right = !!(this.keys['arrowright'] || this.keys['d']);
 
@@ -752,33 +779,32 @@ export class GameEngine {
       this.player.pitch += (targetPitch - this.player.pitch) * Math.min(1, dt * 8);
       sound.stopTireScreech();
     } else {
-      // 'D' (Drive Forward) — Torque curve + aerodynamic drag + progressive braking
-      const aeroDrag = this.player.accel * (0.07 + 0.28 * speedRatioPre * speedRatioPre);
+      // 'D' (Drive Forward) — GTA San Andreas style launch torque, quadratic drag, coasting & handbrake slide
+      const aeroDrag = this.player.accel * (0.04 + 0.22 * speedRatioPre * speedRatioPre);
 
       if (this.player.brakePedal > 0.05) {
-        // Braking overrides throttle; handbrake (Space) applies 1.75x rear-lock bite
         const brakeGrip = this.stage.isWetRoad ? 0.84 : 1.0;
-        const handbrakeBoost = handbrake ? 1.75 : 1.0;
-        const brakeForce = this.player.decel * (0.75 + 0.35 * this.player.brakePedal) * this.player.brakePedal * brakeGrip * handbrakeBoost;
+        const brakeForce = this.player.decel * (0.8 + 0.35 * this.player.brakePedal) * this.player.brakePedal * brakeGrip;
         this.player.speed = Math.max(0, this.player.speed - (brakeForce + aeroDrag + slopeForce) * dt);
-        if ((handbrake || this.player.brakePedal > 0.65) && speedRatioPre > 0.32) {
+        if (this.player.brakePedal > 0.65 && speedRatioPre > 0.32) {
           this.spawnTireSmoke();
           sound.startTireScreech();
         } else {
           sound.stopTireScreech();
         }
       } else if (this.player.gasPedal > 0.05) {
-        const accelMultiplier = this.player.isNitroActive ? 2.1 : isBoosting ? 1.55 : 1.0;
-        // Stronger low-end torque in lower gears, tapering smoothly at top speed
-        const torqueCurve = Math.max(0.45, 1.18 - 0.52 * Math.min(1.0, speedRatioPre));
+        const accelMultiplier = this.player.isNitroActive ? 2.15 : isBoosting ? 1.6 : 1.0;
+        // GTA SA low-end launch punch tapering smoothly toward top speed
+        const torqueCurve = Math.max(0.42, 1.45 - 0.65 * Math.min(1.0, speedRatioPre));
+        const handbrakeDrag = handbrake ? this.player.decel * 0.28 : 0;
         const driveForce = this.player.accel * accelMultiplier * torqueCurve * this.player.gasPedal;
-        this.player.speed = Math.max(0, Math.min(maxSpeed, this.player.speed + (driveForce - aeroDrag - slopeForce) * dt));
-        sound.stopTireScreech();
+        this.player.speed = Math.max(0, Math.min(maxSpeed, this.player.speed + (driveForce - aeroDrag - handbrakeDrag - slopeForce) * dt));
+        if (!handbrake) sound.stopTireScreech();
       } else {
-        // Engine braking + aerodynamic coast-down
-        const engineBrake = this.player.speed > 200 ? this.player.accel * 0.16 : this.player.accel * 0.25;
+        // Natural GTA SA coast-down (light engine drag + handbrake rear-lock if held)
+        const engineBrake = handbrake ? this.player.decel * 0.42 : this.player.accel * 0.09;
         this.player.speed = Math.max(0, this.player.speed - (engineBrake + aeroDrag + slopeForce) * dt);
-        sound.stopTireScreech();
+        if (!handbrake) sound.stopTireScreech();
       }
 
       // Weight transfer pitch (squat under acceleration, nose-dive under braking)
@@ -787,15 +813,30 @@ export class GameEngine {
       this.player.pitch += (targetPitch - this.player.pitch) * Math.min(1, dt * 8.5);
     }
 
-    // Off-road penalty & Gravel vibration
-    const isOffRoad = Math.abs(this.player.x) > 1.0;
+    // Off-road penalty & Gravel vibration (main highway, parallel avenues & crossroads remain paved)
+    const segIdxApprox = Math.floor(this.player.z / ROAD.SEGMENT_LENGTH);
+    const nearestCrossDistrict = Math.round(segIdxApprox / 36) * 36;
+    const onDistrictCrossroad =
+      nearestCrossDistrict >= 36 &&
+      Math.abs(this.player.z - nearestCrossDistrict * ROAD.SEGMENT_LENGTH) <= 1.6 * ROAD.SEGMENT_LENGTH &&
+      Math.abs(this.player.x * 9) <= 260;
+    const onCrossroad =
+      onDistrictCrossroad ||
+      this.road.intersections.some(
+        inter =>
+          Math.abs(this.player.z - (inter.zStopLine + 2 * ROAD.SEGMENT_LENGTH)) < 2.5 * ROAD.SEGMENT_LENGTH &&
+          Math.abs(this.player.x * 9) <= 260
+      );
+    const onAvenue = this.track3d.avenueOffsets.some(offsetM => Math.abs(this.player.x * 9 - offsetM) <= 8.0);
+    const onMainRoad = Math.abs(this.player.x) <= 1.05;
+    const isOffRoad = !onMainRoad && !onAvenue && !onCrossroad;
     if (isOffRoad && this.player.gearMode === 'D') {
-      const offRoadMax = this.player.maxSpeed * 0.45;
+      const offRoadMax = this.player.maxSpeed * 0.82;
       if (this.player.speed > offRoadMax) {
-        this.player.speed -= this.player.decel * 1.1 * dt;
+        this.player.speed -= this.player.decel * 0.6 * dt;
       }
-      this.screenShake = 1.1;
-      this.player.bounceVelocity += (Math.random() - 0.5) * 7;
+      this.screenShake = Math.max(this.screenShake, 0.55);
+      this.player.bounceVelocity += (Math.random() - 0.5) * 4.5;
       this.spawnDust();
     }
 
@@ -812,28 +853,63 @@ export class GameEngine {
     this.player.steerAngle = this.player.steeringWheelAngle / WHEEL_LOCK;
     this.player.turnSignal = this.player.steerAngle < -0.12 ? 'left' : this.player.steerAngle > 0.12 ? 'right' : 'none';
 
-    // Speed-sensitive steering authority + lateral tire grip (smooth drift blend)
+    // True 360° Free-Roam Steering & Lateral Grip (smooth drift blend)
     const dirSign = this.player.gearMode === 'R' ? -1 : 1;
-    const lowSpeedAuthority = Math.min(1.0, speedRatio * 2.8);
-    const highSpeedStability = 1.0 - 0.36 * Math.min(1.0, speedRatio);
-    const isDriftInput =
-      (handbrake && speedRatio > 0.22 && Math.abs(this.player.steerAngle) > 0.12) ||
-      (Math.abs(this.player.steerAngle) > 0.45 && speedRatio > 0.55);
+    const speedAuthority = Math.min(1.0, Math.abs(this.player.speed) / 450);
+    const highSpeedStability = 1.0 / (1.0 + speedRatio * 2.6);
+    const isDriftInput = handbrake && speedRatio > 0.22 && Math.abs(this.player.steerAngle) > 0.12;
     const targetBlend = isDriftInput && this.player.gearMode === 'D' ? 1.0 : 0.0;
     this.driftBlend += (targetBlend - this.driftBlend) * (1 - Math.exp(-(targetBlend > this.driftBlend ? 5.5 : 4.5) * dt));
-    const driftLatMult = 1.0 + 0.3 * this.driftBlend;
-    const targetLatVel = dirSign * this.player.turnSpeed * this.player.steerAngle * lowSpeedAuthority * highSpeedStability * driftLatMult;
-    const baseGrip = isOffRoad ? 4.2 : this.stage.isWetRoad ? 6.8 : 10.5;
-    const tireGrip = baseGrip + (3.4 - baseGrip) * this.driftBlend;
-    this.lateralVelocity += (targetLatVel - this.lateralVelocity) * (1 - Math.exp(-tireGrip * dt));
+    const maxYawRate = this.player.turnSpeed * 0.55;
+    const userHoldingSteer = left || right || this.controls.isWheelDragging;
 
-    this.player.x += this.lateralVelocity * dt;
-    this.player.x = Math.max(-3.4, Math.min(3.4, this.player.x));
+    // Asphalt Lane-Keeping Wheel Assist: works on the main highway, parallel city avenues, and cross-streets.
+    let snappedToRoad = false;
+    if (!isOffRoad && !userHoldingSteer && this.player.gearMode === 'D' && this.player.speed > 200) {
+      const roadPt = this.track3d.getPointAtZ(this.player.z);
+      const baseVec = onCrossroad && !onMainRoad && !onAvenue ? roadPt.normal : roadPt.tangent;
+      const roadYaw = Math.atan2(baseVec.x, baseVec.z);
+      const fwdDiff = Math.atan2(Math.sin(roadYaw - this.worldHeading), Math.cos(roadYaw - this.worldHeading));
+      const targetYaw = Math.abs(fwdDiff) <= Math.PI / 2 ? roadYaw : roadYaw + Math.PI;
+      const angleErr = Math.atan2(Math.sin(targetYaw - this.worldHeading), Math.cos(targetYaw - this.worldHeading));
+      if (Math.abs(angleErr) < 0.45) {
+        this.worldHeading = targetYaw;
+        snappedToRoad = true;
+      }
+    }
+
+    if (!snappedToRoad) {
+      const yawRate = -dirSign * this.player.steerAngle * maxYawRate * speedAuthority * highSpeedStability * (1.0 + 0.85 * this.driftBlend);
+      this.worldHeading += yawRate * dt;
+    }
 
     // Pothole alignment bias drift (damaged suspension pulls to side)
     if (Math.abs(this.player.alignmentBias) > 0.01) {
-      this.player.x += this.player.alignmentBias * speedRatio * 0.45 * dt;
+      this.worldHeading -= this.player.alignmentBias * speedRatio * 0.25 * dt;
     }
+
+    const fwdX = Math.sin(this.worldHeading);
+    const fwdZ = Math.cos(this.worldHeading);
+    const rightX = -Math.cos(this.worldHeading);
+    const rightZ = Math.sin(this.worldHeading);
+    const metersPerTrackUnit = 6.0 / ROAD.SEGMENT_LENGTH;
+    const targetFwd3D = this.player.speed * metersPerTrackUnit;
+
+    // Decompose world velocity into vehicle forward & lateral components (GTA SA traction loss on handbrake)
+    let vFwd = this.worldVelX * fwdX + this.worldVelZ * fwdZ;
+    let vLat = this.worldVelX * rightX + this.worldVelZ * rightZ;
+    vFwd += (targetFwd3D - vFwd) * (1 - Math.exp(-14.0 * dt));
+
+    const baseGrip = isOffRoad ? 4.8 : this.stage.isWetRoad ? 6.8 : 10.5;
+    const latGrip = baseGrip + (1.65 - baseGrip) * this.driftBlend;
+    vLat *= Math.exp(-latGrip * dt);
+
+    this.worldVelX = fwdX * vFwd + rightX * vLat;
+    this.worldVelZ = fwdZ * vFwd + rightZ * vLat;
+    this.lateralVelocity = vLat;
+
+    this.worldX += this.worldVelX * dt;
+    this.worldZ += this.worldVelZ * dt;
 
     // Engine thermal physics & radiator steam
     if (isBoosting || this.player.rpm > 5800) {
@@ -854,12 +930,15 @@ export class GameEngine {
       }
     }
 
-    // Chassis body roll (frame-rate independent exponential smoothing)
-    const targetRoll = this.player.steerAngle * speedRatio * 0.14;
+    // Chassis body roll (lateral G-force, frame-rate independent exponential smoothing)
+    const targetRoll = dirSign * this.player.steerAngle * speedRatio * 0.16 * (1.0 + 0.25 * this.driftBlend);
     this.player.roll += (targetRoll - this.player.roll) * (1 - Math.exp(-8.5 * dt));
     this.player.roll = Math.max(-0.6, Math.min(0.6, this.player.roll));
 
-    // Suspension spring oscillation (Hooke's law with damping & safety bounds)
+    // Suspension spring oscillation (Hooke's law with damping + subtle high-speed road texture)
+    if (!isOffRoad && speedRatio > 0.55) {
+      this.player.bounceVelocity += (Math.random() - 0.5) * speedRatio * 1.4;
+    }
     this.player.bounceVelocity = Math.max(-25, Math.min(25, this.player.bounceVelocity + (-38 * this.player.bounce - 7 * this.player.bounceVelocity) * dt));
     this.player.bounce = Math.max(-3.5, Math.min(3.5, this.player.bounce + this.player.bounceVelocity * dt));
 
@@ -893,9 +972,31 @@ export class GameEngine {
       if (!down) sound.stopTireScreech();
     }
 
-    // Advance distance
-    this.player.z = Math.max(0, this.player.z + this.player.speed * dt);
-    if (this.player.z === 0 && this.player.speed < 0) this.player.speed = 0;
+    // Project world (worldX, worldZ) onto nearest road spline segment for traffic/HUD/collisions
+    const proj = this.track3d.projectWorldPoint(this.worldX, this.worldZ, startZ);
+    this.player.z = proj.trackZ;
+    this.player.x = proj.roadX;
+
+    // Warn and softly contain the car at city/road ends so the road & buildings never disappear
+    const minZBound = 250;
+    const maxZBound = Math.max(minZBound + 1000, this.road.trackLength - 650);
+    const maxLatMeters = 258;
+    this.nearRoadEnd =
+      this.player.z < 900 ||
+      this.player.z > maxZBound - 1100 ||
+      Math.abs(this.player.x * 9) > 236;
+
+    if (this.player.z < minZBound || this.player.z > maxZBound || Math.abs(this.player.x * 9) > maxLatMeters) {
+      const clampedZ = Math.max(minZBound, Math.min(maxZBound, this.player.z));
+      const clampedRoadX = Math.max(-maxLatMeters / 9, Math.min(maxLatMeters / 9, this.player.x));
+      const boundPt = this.track3d.getPointAtZ(clampedZ);
+      const boundWorld = boundPt.pos.clone().addScaledVector(boundPt.normal, clampedRoadX * 9.0);
+      this.worldX = boundWorld.x;
+      this.worldZ = boundWorld.z;
+      this.player.z = clampedZ;
+      this.player.x = clampedRoadX;
+      this.player.speed *= 0.85;
+    }
 
     // Realistic multi-gear calculation
     this.updateRealisticGears(dt);
@@ -909,23 +1010,35 @@ export class GameEngine {
       this.spawnWaterSpray();
     }
 
-    // Update traffic
+    // Update traffic & solid collisions (sync worldX/worldZ if pushed back by a solid obstacle)
     this.road.updateTraffic(dt);
     this.road.updateIntersections(dt);
+    const prevProjX = this.player.x;
+    const prevProjZ = this.player.z;
     this.resolveSolidContacts(startX, startZ, dt);
+    if (Math.abs(this.player.x - prevProjX) > 1e-5 || Math.abs(this.player.z - prevProjZ) > 1e-3) {
+      const resolvedPt = this.track3d.getPointAtZ(this.player.z);
+      const resolvedWorld = resolvedPt.pos.clone().addScaledVector(resolvedPt.normal, this.player.x * 9.0);
+      this.worldX = resolvedWorld.x;
+      this.worldZ = resolvedWorld.z;
+    }
     this.track3d.updateEntities(this.road, dt, this.player.z);
 
-    // Sync 3D player mesh, wheels, headlights, and camera
-    const { pos, tangent, normal } = this.track3d.getPointAtZ(this.player.z);
-    const player3DPos = pos.clone().addScaledVector(normal, this.player.x * 9.0);
-    player3DPos.y += 0.05 + this.player.bounce * 0.03;
+    // Sync 3D player mesh, wheels, headlights, and camera using true 360° car heading
+    const horizRoadTangent = new THREE.Vector3(proj.tangent.x, 0, proj.tangent.z).normalize();
+    const carForwardFlat = new THREE.Vector3(fwdX, 0, fwdZ);
+    const slopePitch = proj.tangent.y * carForwardFlat.dot(horizRoadTangent);
+    const carForward = new THREE.Vector3(fwdX, slopePitch, fwdZ).normalize();
+    const carNormal = new THREE.Vector3(-carForward.z, 0, carForward.x).normalize();
+
+    const player3DPos = new THREE.Vector3(this.worldX, proj.pos.y + 0.09 + this.player.bounce * 0.03, this.worldZ);
     this.playerModel.group.position.copy(player3DPos);
 
-    this.playerModel.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent);
+    this.playerModel.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), carForward);
     const clampedRoll = Math.max(-0.35, Math.min(0.35, this.player.roll));
     const clampedPitch = Math.max(-0.25, Math.min(0.25, this.player.pitch));
-    // Yaw chassis into turn + dramatic drift slip angle
-    const bodyYaw = -this.player.steerAngle * 0.1 * Math.min(1, speedRatio * 1.5) + this.player.driftAngle;
+    // Yaw chassis into drift slip angle
+    const bodyYaw = this.player.driftAngle;
     this.playerModel.group.rotateY(bodyYaw);
     this.playerModel.group.rotateZ(-clampedRoll - this.player.steerAngle * 0.06);
     this.playerModel.group.rotateX(clampedPitch);
@@ -933,7 +1046,10 @@ export class GameEngine {
     for (let wi = 0; wi < this.playerModel.wheels.length; wi++) {
       const w = this.playerModel.wheels[wi];
       w.rotation.order = 'YXZ';
-      w.rotation.x += dt * (this.player.speed * 0.005);
+      const isRearWheel = wi >= 2 || (this.player.vehicleId === 'BAJAJ' && wi >= 1);
+      if (!(handbrake && isRearWheel)) {
+        w.rotation.x += dt * (this.player.speed * 0.005);
+      }
       // Front wheels steer in the actual turn direction (-steerAngle in Three.js +Y-up)
       if (wi < 2 && (this.player.vehicleId !== 'BAJAJ' || wi === 0)) {
         w.rotation.y = -this.player.steerAngle * 0.45;
@@ -1650,12 +1766,88 @@ export class GameEngine {
               trailingCars.push({
                 type: sp.type,
                 distBehind: dist,
-                laneOffset: sp.offset
+                laneOffset: sp.offset,
+                isOncoming: sp.isOncoming
               });
             }
           }
         }
       }
+      trailingCars.sort((a, b) => b.distBehind - a.distBehind);
+
+      // Build real-time GPS minimap data (nearby highway, cross-streets & traffic)
+      const roadPoints: { x: number; z: number }[] = [];
+      const minSeg = Math.max(0, playerSegIdx - 44);
+      const maxSeg = Math.min(totalSegs - 1, playerSegIdx + 44);
+      for (let s = minSeg; s <= maxSeg; s += 4) {
+        const pt = this.track3d.spinePoints[s];
+        if (pt) roadPoints.push({ x: pt.x, z: pt.z });
+      }
+
+      const crossStreets: MinimapData['crossStreets'] = [];
+      for (const inter of this.road.intersections) {
+        const pt = this.track3d.getPointAtZ(inter.zStopLine + ROAD.SEGMENT_LENGTH * 2);
+        if (Math.hypot(pt.pos.x - this.worldX, pt.pos.z - this.worldZ) < 420) {
+          crossStreets.push({
+            x: pt.pos.x,
+            z: pt.pos.z,
+            nx: pt.normal.x,
+            nz: pt.normal.z,
+            lightState: inter.lightState
+          });
+        }
+      }
+      for (let s = 36; s < totalSegs - 10; s += 36) {
+        if (this.road.intersections.some(inter => Math.abs(inter.segmentIndex - s) <= 8)) continue;
+        const pt = this.track3d.spinePoints[s];
+        const nm = this.track3d.spineNormals[s];
+        if (pt && nm && Math.hypot(pt.x - this.worldX, pt.z - this.worldZ) < 420) {
+          crossStreets.push({ x: pt.x, z: pt.z, nx: nm.x, nz: nm.z });
+        }
+      }
+
+      const trafficDots: MinimapData['trafficDots'] = [];
+      for (let offset = -24; offset <= 24; offset++) {
+        const sIdx = (playerSegIdx + offset + totalSegs) % totalSegs;
+        const seg = this.road.segments[sIdx];
+        if (!seg) continue;
+        for (const sp of seg.sprites) {
+          if (typeof sp.type === 'string' && sp.type.startsWith('TRAFFIC_') && sp.type !== 'TRAFFIC_LIGHT_GANTRY') {
+            const spZ = seg.p1.z + (sp.zOffset || 0);
+            const pt = this.track3d.getPointAtZ(spZ);
+            const wx = pt.pos.x + pt.normal.x * sp.offset * 9.0;
+            const wz = pt.pos.z + pt.normal.z * sp.offset * 9.0;
+            trafficDots.push({
+              x: wx,
+              z: wz,
+              isOncoming: sp.isOncoming,
+              isPolice: sp.type === 'TRAFFIC_POLICE'
+            });
+          }
+        }
+      }
+
+      const avenueLines: { x: number; z: number }[][] = [];
+      const aveStart = Math.max(0, Math.floor(minSeg / 4));
+      const aveEnd = Math.floor(maxSeg / 4);
+      for (const ave of this.track3d.avenuePoints) {
+        const slice: { x: number; z: number }[] = [];
+        const end = Math.min(ave.length - 1, aveEnd);
+        for (let idx = aveStart; idx <= end; idx++) {
+          slice.push({ x: ave[idx].x, z: ave[idx].z });
+        }
+        avenueLines.push(slice);
+      }
+
+      const minimapData: MinimapData = {
+        playerX: this.worldX,
+        playerZ: this.worldZ,
+        playerHeading: this.worldHeading,
+        roadPoints,
+        avenueLines,
+        crossStreets,
+        trafficDots
+      };
 
       ui.renderHUD(
         this.ctx,
@@ -1671,7 +1863,9 @@ export class GameEngine {
         this.showOnScreenControls ? this.controls?.layout : undefined,
         trailingCars,
         this.gameMode,
-        this.trafficFlow
+        this.trafficFlow,
+        minimapData,
+        this.nearRoadEnd
       );
     } else if (this.state === 'TITLE') {
       ui.renderTitleScreen(this.ctx, w, h, garage.highScore, garage.walletBalance, this.gameMode, this.trafficFlow);
