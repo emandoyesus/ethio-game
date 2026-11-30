@@ -951,6 +951,19 @@ export class GameEngine {
       }
     }
 
+    // Real 3D Turn Signals & Hazard Flashers
+    const blinkOn = Math.floor(performance.now() / 350) % 2 === 0;
+    const leftOn = blinkOn && (this.player.hazardFlashers || this.player.turnSignal === 'left');
+    const rightOn = blinkOn && (this.player.hazardFlashers || this.player.turnSignal === 'right');
+    if (this.playerModel.leftBlinkers) {
+      const mat = leftOn ? materials.blinkerAmberOn : materials.blinkerAmberOff;
+      for (const b of this.playerModel.leftBlinkers) b.material = mat;
+    }
+    if (this.playerModel.rightBlinkers) {
+      const mat = rightOn ? materials.blinkerAmberOn : materials.blinkerAmberOff;
+      for (const b of this.playerModel.rightBlinkers) b.material = mat;
+    }
+
     // Dynamic 3D Boost Flame Jets (attached to rear exhaust pipes)
     if (this.playerModel.boostFlameJets) {
       const isBoostingNow = isBoosting && this.player.speed > 400 && this.player.gearMode === 'D';
@@ -1123,9 +1136,22 @@ export class GameEngine {
         this.player.comboCount = 0;
         if (closing > 5) {
           sound.playCrash();
-          this.spawnSparks(this.width / 2, this.height - 60);
+          const sparkX = lateral ? this.width / 2 - sign * 90 : this.width / 2;
+          const sparkY = this.height - 60;
+          this.spawnSparks(sparkX, sparkY);
+          this.screenFlashRed = Math.max(this.screenFlashRed, 0.22 + 0.42 * force);
+          const hitPt = this.track3d.getPointAtZ(z - playerCentre);
+          const hitPos = hitPt.pos.clone().addScaledVector(hitPt.normal, x);
+          this.renderer3d.triggerImpactEffect(hitPos, 0.45 + force * 0.9);
           if (obstacle.crossing) this.player.fareCollected = Math.max(0, this.player.fareCollected - 60);
-        } else sound.playSuspensionThud();
+        } else {
+          sound.playSuspensionThud();
+          if (closing > 2.4) {
+            const hitPt = this.track3d.getPointAtZ(z - playerCentre);
+            const hitPos = hitPt.pos.clone().addScaledVector(hitPt.normal, x);
+            this.renderer3d.triggerImpactEffect(hitPos, 0.3);
+          }
+        }
       }
     }
     this.player.x = endX / 9;
