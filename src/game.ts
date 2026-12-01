@@ -14,6 +14,23 @@ import { ui, type MinimapData } from './ui';
 // Leave two road segments behind the starting position for reversing.
 const START_Z = 2 * ROAD.SEGMENT_LENGTH;
 
+// GTA San Andreas style per-vehicle handling.cfg profiles
+const GTA_HANDLING: Record<VehicleId, {
+  mass: number;
+  suspStiff: number;
+  suspDamp: number;
+  rollFactor: number;
+  grip: number;
+  driftGrip: number;
+  yawMult: number;
+  restitution: number;
+}> = {
+  MINIBUS: { mass: 1.45, suspStiff: 34, suspDamp: 6.2, rollFactor: 0.21, grip: 9.2, driftGrip: 1.55, yawMult: 0.92, restitution: 0.32 },
+  LADA: { mass: 1.0, suspStiff: 42, suspDamp: 7.4, rollFactor: 0.16, grip: 10.8, driftGrip: 1.75, yawMult: 1.05, restitution: 0.36 },
+  BAJAJ: { mass: 0.65, suspStiff: 48, suspDamp: 8.0, rollFactor: 0.24, grip: 11.5, driftGrip: 2.1, yawMult: 1.18, restitution: 0.3 },
+  ISUZU: { mass: 2.45, suspStiff: 28, suspDamp: 5.5, rollFactor: 0.19, grip: 8.2, driftGrip: 1.4, yawMult: 0.8, restitution: 0.25 }
+};
+
 export class GameEngine {
   private canvas: HTMLCanvasElement;
   private canvas3d: HTMLCanvasElement;
@@ -745,6 +762,7 @@ export class GameEngine {
     }
 
     const currentSegment = this.road.findSegment(this.player.z);
+    const handling = GTA_HANDLING[this.player.vehicleId] ?? GTA_HANDLING.MINIBUS;
     const startX = this.player.x * 9;
     const startZ = this.player.z;
     const prevSpeed = this.player.speed;
@@ -783,14 +801,22 @@ export class GameEngine {
       const aeroDrag = this.player.accel * (0.04 + 0.22 * speedRatioPre * speedRatioPre);
 
       if (this.player.brakePedal > 0.05) {
-        const brakeGrip = this.stage.isWetRoad ? 0.84 : 1.0;
-        const brakeForce = this.player.decel * (0.8 + 0.35 * this.player.brakePedal) * this.player.brakePedal * brakeGrip;
-        this.player.speed = Math.max(0, this.player.speed - (brakeForce + aeroDrag + slopeForce) * dt);
-        if (this.player.brakePedal > 0.65 && speedRatioPre > 0.32) {
+        // GTA SA Burnout: holding Gas + Brake at low speed spins rear tires with smoke
+        if (this.player.gasPedal > 0.5 && speedRatioPre < 0.16) {
+          this.player.speed = Math.max(0, this.player.speed - this.player.decel * 0.5 * dt);
+          this.player.rpm = Math.min(6800, this.player.rpm + dt * 9500);
           this.spawnTireSmoke();
           sound.startTireScreech();
         } else {
-          sound.stopTireScreech();
+          const brakeGrip = this.stage.isWetRoad ? 0.84 : 1.0;
+          const brakeForce = this.player.decel * (0.8 + 0.35 * this.player.brakePedal) * this.player.brakePedal * brakeGrip;
+          this.player.speed = Math.max(0, this.player.speed - (brakeForce + aeroDrag + slopeForce) * dt);
+          if (this.player.brakePedal > 0.65 && speedRatioPre > 0.32) {
+            this.spawnTireSmoke();
+            sound.startTireScreech();
+          } else {
+            sound.stopTireScreech();
+          }
         }
       } else if (this.player.gasPedal > 0.05) {
         const accelMultiplier = this.player.isNitroActive ? 2.15 : isBoosting ? 1.6 : 1.0;
@@ -860,7 +886,7 @@ export class GameEngine {
     const isDriftInput = handbrake && speedRatio > 0.22 && Math.abs(this.player.steerAngle) > 0.12;
     const targetBlend = isDriftInput && this.player.gearMode === 'D' ? 1.0 : 0.0;
     this.driftBlend += (targetBlend - this.driftBlend) * (1 - Math.exp(-(targetBlend > this.driftBlend ? 5.5 : 4.5) * dt));
-    const maxYawRate = this.player.turnSpeed * 0.55;
+    const maxYawRate = this.player.turnSpeed * 0.55 * handling.yawMult;
     const userHoldingSteer = left || right || this.controls.isWheelDragging;
 
     // Asphalt Lane-Keeping Wheel Assist: works on the main highway, parallel city avenues, and cross-streets.
@@ -900,8 +926,8 @@ export class GameEngine {
     let vLat = this.worldVelX * rightX + this.worldVelZ * rightZ;
     vFwd += (targetFwd3D - vFwd) * (1 - Math.exp(-14.0 * dt));
 
-    const baseGrip = isOffRoad ? 4.8 : this.stage.isWetRoad ? 6.8 : 10.5;
-    const latGrip = baseGrip + (1.65 - baseGrip) * this.driftBlend;
+    const baseGrip = isOffRoad ? handling.grip * 0.48 : this.stage.isWetRoad ? handling.grip * 0.68 : handling.grip;
+    const latGrip = baseGrip + (handling.driftGrip - baseGrip) * this.driftBlend;
     vLat *= Math.exp(-latGrip * dt);
 
     this.worldVelX = fwdX * vFwd + rightX * vLat;
@@ -910,6 +936,9 @@ export class GameEngine {
 
     this.worldX += this.worldVelX * dt;
     this.worldZ += this.worldVelZ * dt;
+
+    // Physical GTA SA slip angle from actual velocity vector
+    const physicalSlip = Math.atan2(vLat, Math.max(3.5, Math.abs(vFwd)));
 
     // Engine thermal physics & radiator steam
     if (isBoosting || this.player.rpm > 5800) {
@@ -930,16 +959,19 @@ export class GameEngine {
       }
     }
 
-    // Chassis body roll (lateral G-force, frame-rate independent exponential smoothing)
-    const targetRoll = dirSign * this.player.steerAngle * speedRatio * 0.16 * (1.0 + 0.25 * this.driftBlend);
+    // Chassis body roll (GTA SA per-vehicle lateral G-force & suspension spring/damper)
+    const targetRoll = dirSign * this.player.steerAngle * speedRatio * handling.rollFactor * (1.0 + 0.25 * this.driftBlend);
     this.player.roll += (targetRoll - this.player.roll) * (1 - Math.exp(-8.5 * dt));
     this.player.roll = Math.max(-0.6, Math.min(0.6, this.player.roll));
 
-    // Suspension spring oscillation (Hooke's law with damping + subtle high-speed road texture)
+    // Suspension spring oscillation (Hooke's law with per-vehicle stiffness & damping)
     if (!isOffRoad && speedRatio > 0.55) {
       this.player.bounceVelocity += (Math.random() - 0.5) * speedRatio * 1.4;
     }
-    this.player.bounceVelocity = Math.max(-25, Math.min(25, this.player.bounceVelocity + (-38 * this.player.bounce - 7 * this.player.bounceVelocity) * dt));
+    this.player.bounceVelocity = Math.max(
+      -25,
+      Math.min(25, this.player.bounceVelocity + (-handling.suspStiff * this.player.bounce - handling.suspDamp * this.player.bounceVelocity) * dt)
+    );
     this.player.bounce = Math.max(-3.5, Math.min(3.5, this.player.bounce + this.player.bounceVelocity * dt));
 
     // Minimal centrifugal push only at extreme overspeed (> 92% max speed) on sharp curves
@@ -948,11 +980,11 @@ export class GameEngine {
       this.player.x -= (currentSegment.curve * excess * 0.6) * dt;
     }
 
-    // Drift slip angle, tire smoke, Nitro refill & ETB drift bonus
+    // Drift slip angle (combines physical velocity slip + handbrake counter-steer), tire smoke & Nitro refill
     if (isDriftInput && this.player.gearMode === 'D') {
       this.player.isDrifting = true;
-      const targetDrift = -this.player.steerAngle * (handbrake ? 0.50 : 0.32);
-      this.player.driftAngle += (targetDrift - this.player.driftAngle) * (1 - Math.exp(-7.0 * dt));
+      const targetDrift = Math.max(-0.62, Math.min(0.62, physicalSlip * 0.85 - this.player.steerAngle * (handbrake ? 0.36 : 0.22)));
+      this.player.driftAngle += (targetDrift - this.player.driftAngle) * (1 - Math.exp(-7.5 * dt));
       this.driftDuration += dt;
       this.driftEarnedETB += dt * 25;
       this.player.nitro = Math.min(this.player.maxNitro, this.player.nitro + dt * 10);
@@ -1227,18 +1259,34 @@ export class GameEngine {
       if (lateral) {
         x = obstacle.x + elapsed * obstacle.dx + sign * (halfWidth + obstacle.w + 0.005);
         endX = x + (1 - elapsed) * obstacle.dx;
-        this.lateralVelocity = obstacle.dx / (dt * 9);
+        const handling = GTA_HANDLING[this.player.vehicleId] ?? GTA_HANDLING.MINIBUS;
+        this.lateralVelocity = obstacle.dx / (dt * 9) + sign * Math.abs(this.lateralVelocity) * handling.restitution;
+        this.worldHeading += sign * Math.min(0.18, Math.abs(this.lateralVelocity) * 0.04);
       } else {
         z = obstacle.z + elapsed * obstacle.dz + sign * (halfLength + obstacle.l + 0.005) / metresPerUnit;
         endZ = z + (1 - elapsed) * obstacle.dz;
+        const handling = GTA_HANDLING[this.player.vehicleId] ?? GTA_HANDLING.MINIBUS;
         const car = obstacle.car;
         if (car) {
           const trafficSpeed = car.speed ?? 0;
           car.cruiseSpeed ??= trafficSpeed;
-          const share = this.player.vehicleId === 'ISUZU' ? 0.72 : (car.type === 'TRAFFIC_ISUZU' || car.type === 'TRAFFIC_BUS') ? 0.2 : 0.45;
+          const otherMass = (car.type === 'TRAFFIC_ISUZU' || car.type === 'TRAFFIC_BUS') ? 2.3 : car.type === 'TRAFFIC_BAJAJ' ? 0.65 : 1.05;
+          const share = handling.mass / (handling.mass + otherMass);
           const common = trafficSpeed + (this.player.speed - trafficSpeed) * share;
-          car.speed = this.player.speed = car.isOncoming ? 0 : common;
-        } else this.player.speed = 0;
+          if (car.isOncoming) {
+            this.player.speed = -this.player.speed * handling.restitution * 0.5;
+            car.speed = 0;
+          } else {
+            car.speed = common + (this.player.speed - trafficSpeed) * (1 - share) * 0.45;
+            this.player.speed = common;
+          }
+          this.worldHeading += (Math.random() - 0.5) * 0.08 * Math.min(1, closing / 20);
+        } else {
+          // Elastic GTA SA wall/static obstacle bounce
+          this.player.speed = -this.player.speed * handling.restitution;
+        }
+        this.worldVelX *= handling.restitution;
+        this.worldVelZ *= handling.restitution;
       }
       const now = performance.now();
       const previous = this.lastImpact.get(obstacle.key) ?? -Infinity;
