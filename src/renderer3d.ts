@@ -172,35 +172,51 @@ export class Renderer3D {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Massive Highland Ground Terrain (512x512 tiled dry-earth, dirt/grass patches & gravel)
+    // Massive Highland Ground Terrain (512x512 seamless organic earth, dry-grass & gravel)
     const groundCanvas = document.createElement('canvas');
     groundCanvas.width = 512;
     groundCanvas.height = 512;
     const gctx = groundCanvas.getContext('2d')!;
-    gctx.fillStyle = '#827152'; // Dry-earth base
+    gctx.fillStyle = '#7c6d4f'; // Natural Ethiopian highland earth base
     gctx.fillRect(0, 0, 512, 512);
-    // Multi-scale organic dirt, dry-clay & muted dry-grass patches
-    for (let i = 0; i < 110; i++) {
+
+    // Soft radial-gradient soil & dry-grass patches (wrapped seamlessly, no hard circles)
+    for (let i = 0; i < 65; i++) {
       const px = (i * 157 + 29) % 512;
       const py = (i * 263 + 71) % 512;
-      const r = 18 + (i % 38);
-      gctx.fillStyle =
-        i % 4 === 0 ? 'rgba(158, 134, 96, 0.30)' :
-        i % 4 === 1 ? 'rgba(102, 98, 60, 0.32)' :
-        i % 4 === 2 ? 'rgba(122, 95, 66, 0.28)' :
-        'rgba(92, 82, 58, 0.24)';
-      gctx.beginPath();
-      gctx.arc(px, py, r, 0, Math.PI * 2);
-      gctx.fill();
+      const r = 38 + (i % 48);
+      const col =
+        i % 3 === 0 ? 'rgba(138, 120, 86, 0.22)' :
+        i % 3 === 1 ? 'rgba(92, 96, 62, 0.20)' :
+        'rgba(104, 86, 58, 0.18)';
+      for (const ox of [-512, 0, 512]) {
+        for (const oy of [-512, 0, 512]) {
+          const cx = px + ox;
+          const cy = py + oy;
+          if (cx + r < 0 || cx - r > 512 || cy + r < 0 || cy - r > 512) continue;
+          const grad = gctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+          grad.addColorStop(0, col);
+          grad.addColorStop(1, 'rgba(124, 109, 79, 0)');
+          gctx.fillStyle = grad;
+          gctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+        }
+      }
     }
-    // Occasional gravel & dry-grass speckles
-    for (let i = 0; i < 4200; i++) {
-      const sz = i % 11 === 0 ? 3 : 2;
+
+    // Fine soil, pebble & dry-grass blade micro-texture
+    for (let i = 0; i < 9000; i++) {
+      const gx = (i * 103 + (i % 7) * 19) % 512;
+      const gy = (i * 197 + (i % 11) * 13) % 512;
       gctx.fillStyle =
-        i % 3 === 0 ? 'rgba(176, 158, 128, 0.30)' :
-        i % 3 === 1 ? 'rgba(78, 68, 50, 0.28)' :
-        'rgba(116, 108, 68, 0.24)';
-      gctx.fillRect((i * 103) % 512, (i * 197) % 512, sz, sz);
+        i % 4 === 0 ? 'rgba(164, 148, 118, 0.18)' :
+        i % 4 === 1 ? 'rgba(68, 60, 44, 0.20)' :
+        i % 4 === 2 ? 'rgba(96, 104, 62, 0.18)' :
+        'rgba(120, 102, 74, 0.16)';
+      if (i % 5 === 0) {
+        gctx.fillRect(gx, gy, 1, 4); // Subtle grass blade stroke
+      } else {
+        gctx.fillRect(gx, gy, 2, 2);
+      }
     }
     const groundTex = new THREE.CanvasTexture(groundCanvas);
     groundTex.colorSpace = THREE.SRGBColorSpace;
@@ -845,7 +861,11 @@ export class Renderer3D {
     pitch: number = 0
   ) {
     // 1. Keep Terrain, Sky Dome, Mountains, Sun Disc & Sun Light Centered Around Player
-    this.terrainMesh.position.set(playerPos.x, -0.02, playerPos.z);
+    // Snap terrainMesh to exact texture-tile grid so ground never slides under the car
+    const tileStep = 3600 / 95;
+    const snapX = Math.round(playerPos.x / tileStep) * tileStep;
+    const snapZ = Math.round(playerPos.z / tileStep) * tileStep;
+    this.terrainMesh.position.set(snapX, -0.02, snapZ);
     this.skyDome.position.copy(playerPos);
     this.mountainRing.position.set(playerPos.x, -2, playerPos.z);
     this.celestialDisc.position.set(playerPos.x + 85, playerPos.y + 95, playerPos.z + 285);
