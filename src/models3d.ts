@@ -1,7 +1,115 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createRealHuman3D } from './characters3d';
 import type { VehicleId } from './types';
+
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('/draco/');
+const carGltfLoader = new GLTFLoader();
+carGltfLoader.setDRACOLoader(dracoLoader);
+carGltfLoader.setMeshoptDecoder(MeshoptDecoder);
+
+const loadedCarGLTFs: Record<string, GLTF> = {};
+const loadCarPromises: Record<string, Promise<GLTF>> = {};
+
+function loadCarGLTF(url: string): Promise<GLTF> {
+  if (loadedCarGLTFs[url]) return Promise.resolve(loadedCarGLTFs[url]);
+  if (!loadCarPromises[url]) {
+    loadCarPromises[url] = new Promise((resolve, reject) => {
+      carGltfLoader.load(
+        url,
+        gltf => {
+          loadedCarGLTFs[url] = gltf;
+          resolve(gltf);
+        },
+        undefined,
+        reject
+      );
+    });
+  }
+  return loadCarPromises[url];
+}
+
+function attachRealCarGLB(
+  group: THREE.Group,
+  url: string,
+  targetLength: number,
+  yawAdjust: number,
+  paintHex?: number,
+  paintKeywords: string[] = ['body', 'paint', 'car', 'main']
+) {
+  // Tag existing procedural meshes as placeholders (keep lights, targets, and flame jets)
+  const placeholders: THREE.Object3D[] = [];
+  for (const child of group.children) {
+    if ((child as THREE.Light).isLight || child.type === 'Object3D' || child.userData.keepOnGLB) {
+      continue;
+    }
+    placeholders.push(child);
+  }
+
+  loadCarGLTF(url)
+    .then(gltf => {
+      const model = gltf.scene.clone(true);
+      model.traverse(obj => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+
+        if (paintHex !== undefined && mesh.material) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const newMats = mats.map(m => {
+            const matName = (m.name || '').toLowerCase();
+            const nodeName = (mesh.name || '').toLowerCase();
+            if (paintKeywords.some(k => matName.includes(k) || nodeName.includes(k))) {
+              const cloned = m.clone() as THREE.MeshStandardMaterial;
+              if (cloned.color) cloned.color.setHex(paintHex);
+              return cloned;
+            }
+            return m;
+          });
+          mesh.material = Array.isArray(mesh.material) ? newMats : newMats[0];
+        }
+      });
+
+      const wrapper = new THREE.Group();
+      model.rotation.y = yawAdjust;
+      wrapper.add(model);
+
+      // Auto-orient if width > length, then normalize scale & ground alignment
+      wrapper.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(wrapper);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      if (size.x > size.z * 1.12) {
+        model.rotation.y += Math.PI / 2;
+        wrapper.updateMatrixWorld(true);
+        box.setFromObject(wrapper);
+        box.getSize(size);
+      }
+
+      const maxHoriz = Math.max(0.01, size.z);
+      const scale = targetLength / maxHoriz;
+      wrapper.scale.setScalar(scale);
+      wrapper.updateMatrixWorld(true);
+
+      const scaledBox = new THREE.Box3().setFromObject(wrapper);
+      const center = new THREE.Vector3();
+      scaledBox.getCenter(center);
+      wrapper.position.set(-center.x, -scaledBox.min.y, -center.z);
+
+      for (const p of placeholders) {
+        group.remove(p);
+      }
+      group.add(wrapper);
+    })
+    .catch(() => {
+      // Keep procedural placeholder if GLB fails to load
+    });
+}
 
 // Materials cache to maximize performance and batching
 export const materials = {
@@ -554,6 +662,7 @@ export function createLada3D(isPlayer: boolean = false): Vehicle3DModel {
       const jet = new THREE.Mesh(flameGeo, materials.flameBlue);
       jet.position.set(x, 0.35, -2.25);
       jet.visible = false;
+      jet.userData.keepOnGLB = true;
       group.add(jet);
       boostFlameJets.push(jet);
     });
@@ -601,6 +710,8 @@ export function createLada3D(isPlayer: boolean = false): Vehicle3DModel {
   const rightRB = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
   rightRB.position.set(0.84, 0.68, -2.2);
   group.add(rightRB);
+
+  attachRealCarGLB(group, '/models/ferrari.glb', 4.45, Math.PI, 0x1d4ed8, ['paint', 'body', 'car', 'red']);
 
   return {
     group,
@@ -761,6 +872,7 @@ export function createIsuzu3D(isPlayer: boolean = false): Vehicle3DModel {
       const jet = new THREE.Mesh(flameGeo, materials.flameBlue);
       jet.position.set(x, 0.5, -3.75);
       jet.visible = false;
+      jet.userData.keepOnGLB = true;
       group.add(jet);
       boostFlameJets.push(jet);
     });
@@ -793,6 +905,8 @@ export function createIsuzu3D(isPlayer: boolean = false): Vehicle3DModel {
   rightRB.position.set(1.12, 0.72, -3.72);
   group.add(rightRB);
 
+  attachRealCarGLB(group, '/models/CesiumMilkTruck.glb', 5.6, 0, 0xea580c, ['truck']);
+
   return {
     group,
     wheels,
@@ -815,6 +929,7 @@ export function createPolice3D(isPlayer: boolean = false): Vehicle3DModel {
 
   const bar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.32), materials.chrome);
   bar.position.set(0, 1.75, -0.2);
+  bar.userData.keepOnGLB = true;
   model.group.add(bar);
 
   const strobeRed = new THREE.PointLight(0xef4444, 4.5, 20);
@@ -827,6 +942,8 @@ export function createPolice3D(isPlayer: boolean = false): Vehicle3DModel {
 
   model.policeStrobeRed = strobeRed;
   model.policeStrobeBlue = strobeBlue;
+
+  attachRealCarGLB(model.group, '/models/ferrari.glb', 4.45, Math.PI, 0xf1f5f9, ['paint', 'body', 'car', 'red']);
 
   return model;
 }
@@ -902,6 +1019,9 @@ export function createEV3D(): Vehicle3DModel {
     group.add(tire);
     wheels.push(tire);
   }
+
+  const evHex = bodyMat === materials.evWhite ? 0xf1f5f9 : bodyMat === materials.evTeal ? 0x0d9488 : 0xcbd5e1;
+  attachRealCarGLB(group, '/models/CarConcept.glb', 4.5, 0, evHex, ['paint', 'carmine', 'body']);
 
   return { group, wheels, headlights: [], leftBlinkers, rightBlinkers };
 }
