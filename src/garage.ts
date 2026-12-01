@@ -83,6 +83,34 @@ export const VEHICLE_CATALOG: Record<VehicleId, Omit<VehicleDef, 'unlocked' | 'u
     farePerPassenger: 85,
     hitboxWidth: 0.32
   },
+  YELLOW_TAXI: {
+    id: 'YELLOW_TAXI',
+    name: 'Yellow Meter Taxi',
+    nameAmharic: 'ቢጫ ሜትር ታክሲ',
+    tagline: 'Modern Addis Ride hatchback cab with crisp handling and VIP fares.',
+    unlockPrice: 600,
+    baseMaxSpeed: 6000,
+    baseAccel: 2900,
+    baseTurnSpeed: 3.4,
+    baseMaxFuel: 90,
+    basePassengerCap: 4,
+    farePerPassenger: 135,
+    hitboxWidth: 0.36
+  },
+  CITY_BUS: {
+    id: 'CITY_BUS',
+    name: 'Sheger City Bus',
+    nameAmharic: 'ሸገር የከተማ አውቶቡስ',
+    tagline: 'Long white-and-blue transit bus with massive passenger capacity.',
+    unlockPrice: 950,
+    baseMaxSpeed: 4400,
+    baseAccel: 1850,
+    baseTurnSpeed: 2.3,
+    baseMaxFuel: 150,
+    basePassengerCap: 32,
+    farePerPassenger: 35,
+    hitboxWidth: 0.54
+  },
   ISUZU: {
     id: 'ISUZU',
     name: 'Isuzu Heavy Freight',
