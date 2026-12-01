@@ -29,7 +29,8 @@ import {
   createTaxiSign3D,
   createCheckpointGate3D,
   createCBETower3D,
-  createLightRailViaduct3D,
+  createLrtTram3D,
+  createGroundTrain3D,
   createTrafficLightGantry3D,
   createLaneArrowMesh3D,
   materials,
@@ -56,8 +57,9 @@ export class Track3D {
   public avenueOffsets: number[] = [-240, -120, 120, 240];
   public avenuePoints: THREE.Vector3[][] = [];
 
-  private lrtTrains: { mesh: THREE.Object3D; dir: number; offset: number }[] = [];
-  private lrtProgress: number = 0;
+  private lrtTrams: { mesh: THREE.Object3D; trackZ: number; dir: number; speed: number; laneOffset: number }[] = [];
+  private crossLrtTrams: { mesh: THREE.Object3D; progress: number; speed: number; span: number }[] = [];
+  private groundTrains: { mesh: THREE.Object3D; trackZ: number; speed: number }[] = [];
   private bikeCyclists: { mesh: THREE.Object3D; trackZ: number; side: number; speed: number; wheels: THREE.Object3D[] }[] = [];
   private sidewalkWalkers: { mesh: THREE.Object3D; trackZ: number; side: number; dir: number; speed: number; lat: number }[] = [];
   private policeLights: { red: THREE.PointLight; blue: THREE.PointLight }[] = [];
@@ -97,7 +99,9 @@ export class Track3D {
     clearHumanAnimations();
     preloadHumanCharacters();
     this.policeLights = [];
-    this.lrtTrains = [];
+    this.lrtTrams = [];
+    this.crossLrtTrams = [];
+    this.groundTrains = [];
     this.bikeCyclists = [];
     this.sidewalkWalkers = [];
     this.loadedChunks.clear();
@@ -262,7 +266,7 @@ export class Track3D {
   private buildRoadRibbon(segments: any[], stage: RouteStage) {
     const count = this.spinePoints.length;
     const roadHalfWidth = 9.0; // 18m wide (3 lanes)
-    const shoulderWidth = 4.5; // Red clay shoulders
+    const shoulderWidth = 5.5; // Striped curb + green bike lane + pedestrian sidewalk
 
     const roadVerts: number[] = [];
     const roadIndices: number[] = [];
@@ -475,34 +479,85 @@ export class Track3D {
       'rgba(0,0,0,0.14)',
       true
     );
-    // Gravel & Dirt Roadside Shoulders + Black/White Striped Curb (no blue-gray strip)
+    // Checkered Paver Sidewalk + Yellow Border + Muted Maroon-Red Bike Lane + Grass Strip + B/W Curb
     const makeSidewalkTex = () => {
       const c = document.createElement('canvas');
       c.width = 256;
       c.height = 256;
       const ctx = c.getContext('2d')!;
-      ctx.fillStyle = stage.skyTheme === 'night' ? '#2c2720' : '#8a7859';
-      ctx.fillRect(0, 0, 256, 256);
+      const isNight = stage.skyTheme === 'night';
+      const isSunset = stage.skyTheme === 'sunset';
 
-      // Gravel & dirt shoulder texture (x = 0..226) blending into dry-earth ground
-      for (let k = 0; k < 1400; k++) {
-        const gx = (k * 67) % 226;
-        const gy = (k * 113) % 256;
-        ctx.fillStyle = k % 3 === 0 ? 'rgba(170, 152, 122, 0.36)' : k % 3 === 1 ? 'rgba(84, 70, 52, 0.30)' : 'rgba(118, 102, 74, 0.28)';
-        ctx.fillRect(gx, gy, k % 5 === 0 ? 3 : 2, k % 5 === 0 ? 3 : 2);
+      // Checkered gray/charcoal interlocking paver sidewalk (x = 0..135)
+      const tileW = 15;
+      const tileH = 16;
+      for (let ty = 0; ty < 256; ty += tileH) {
+        for (let tx = 0; tx < 135; tx += tileW) {
+          const checker = ((tx / tileW) + (ty / tileH)) % 2 === 0;
+          ctx.fillStyle = isNight
+            ? (checker ? '#3a3d42' : '#26292e')
+            : isSunset
+            ? (checker ? '#8a8279' : '#57524c')
+            : (checker ? '#8f9296' : '#52565c');
+          ctx.fillRect(tx, ty, tileW, tileH);
+          ctx.strokeStyle = isNight ? 'rgba(0,0,0,0.35)' : 'rgba(30,30,30,0.22)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(tx, ty, tileW, tileH);
+        }
       }
 
-      // Soft dirt blend along outer shoulder edge (x = 0..48)
-      const outerBlend = ctx.createLinearGradient(0, 0, 48, 0);
-      outerBlend.addColorStop(0, stage.skyTheme === 'night' ? 'rgba(36,32,26,0.9)' : 'rgba(130,113,84,0.85)');
-      outerBlend.addColorStop(1, 'rgba(130,113,84,0)');
-      ctx.fillStyle = outerBlend;
-      ctx.fillRect(0, 0, 48, 256);
+      // Subtle yellow tactile paving strip along sidewalk
+      ctx.fillStyle = isNight ? '#7a6220' : '#cfa336';
+      ctx.fillRect(34, 0, 12, 256);
 
-      // Iconic Addis Ababa alternating black & white painted curb along road edge (x = 226..256)
+      // Bold yellow border stripe separating sidewalk and bike lane (x = 135..142)
+      ctx.fillStyle = isNight ? '#9a7814' : '#eab308';
+      ctx.fillRect(135, 0, 7, 256);
+
+      // Muted reddish-brown / maroon-oxide Addis corridor bike lane (x = 142..216)
+      ctx.fillStyle = isNight ? '#46221e' : isSunset ? '#6e3731' : '#7d4039';
+      ctx.fillRect(142, 0, 74, 256);
+      for (let k = 0; k < 300; k++) {
+        const bx = 144 + ((k * 43) % 70);
+        const by = (k * 97) % 256;
+        ctx.fillStyle = k % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.10)';
+        ctx.fillRect(bx, by, 2, 2);
+      }
+
+      // Crisp white bike-lane edge lines, dashed center stripe & painted bicycle symbol
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.90)';
+      ctx.fillRect(143, 0, 2, 256);
+      ctx.fillRect(213, 0, 2, 256);
+      ctx.fillRect(178, 12, 2, 42);
+      ctx.fillRect(178, 140, 2, 42);
+      // White painted bicycle icon + arrow
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.88)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(166, 98, 7, 0, Math.PI * 2);
+      ctx.arc(190, 98, 7, 0, Math.PI * 2);
+      ctx.moveTo(166, 98);
+      ctx.lineTo(176, 86);
+      ctx.lineTo(188, 86);
+      ctx.lineTo(190, 98);
+      ctx.moveTo(176, 86);
+      ctx.lineTo(178, 98);
+      ctx.stroke();
+
+      // Lush green grass median strip between bike lane and striped curb (x = 216..242)
+      ctx.fillStyle = isNight ? '#1b3810' : isSunset ? '#365e1d' : '#3f7d20';
+      ctx.fillRect(216, 0, 26, 256);
+      for (let k = 0; k < 160; k++) {
+        const gx = 217 + ((k * 19) % 24);
+        const gy = (k * 71) % 256;
+        ctx.fillStyle = k % 2 === 0 ? 'rgba(134, 239, 172, 0.16)' : 'rgba(0, 0, 0, 0.18)';
+        ctx.fillRect(gx, gy, 2, 2);
+      }
+
+      // Iconic Addis Ababa alternating black & white painted striped curb along road edge (x = 242..256)
       for (let y = 0; y < 256; y += 64) {
-        ctx.fillStyle = (y / 64) % 2 === 0 ? '#e5e7eb' : '#18181b';
-        ctx.fillRect(226, y, 30, 64);
+        ctx.fillStyle = (y / 64) % 2 === 0 ? '#f1f5f9' : '#18181b';
+        ctx.fillRect(242, y, 14, 64);
       }
 
       const tex = new THREE.CanvasTexture(c);
@@ -518,24 +573,36 @@ export class Track3D {
       c.width = 256;
       c.height = 256;
       const ctx = c.getContext('2d')!;
-      ctx.fillStyle = stage.skyTheme === 'night' ? '#24201a' : stage.skyTheme === 'sunset' ? '#7a6342' : '#827354';
+      const baseHex = stage.skyTheme === 'night' ? '#24201a' : stage.skyTheme === 'sunset' ? '#7a6342' : '#7c6d4f';
+      ctx.fillStyle = baseHex;
       ctx.fillRect(0, 0, 256, 256);
 
-      // Irregular dirt & dry-grass patches
-      for (let k = 0; k < 40; k++) {
+      // Seamless soft radial-gradient earth & dry-grass variation (no hard circles)
+      for (let k = 0; k < 32; k++) {
         const px = (k * 73 + 17) % 256;
         const py = (k * 137 + 31) % 256;
-        const r = 14 + (k % 22);
-        ctx.fillStyle = k % 3 === 0 ? 'rgba(155, 133, 98, 0.34)' : k % 3 === 1 ? 'rgba(108, 100, 66, 0.32)' : 'rgba(122, 98, 70, 0.28)';
-        ctx.beginPath();
-        ctx.arc(px, py, r, 0, Math.PI * 2);
-        ctx.fill();
+        const r = 24 + (k % 28);
+        const col = k % 3 === 0 ? 'rgba(138, 120, 86, 0.20)' : k % 3 === 1 ? 'rgba(92, 98, 62, 0.18)' : 'rgba(104, 86, 58, 0.16)';
+        for (const ox of [-256, 0, 256]) {
+          for (const oy of [-256, 0, 256]) {
+            const cx = px + ox;
+            const cy = py + oy;
+            if (cx + r < 0 || cx - r > 256 || cy + r < 0 || cy - r > 256) continue;
+            const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+            grad.addColorStop(0, col);
+            grad.addColorStop(1, 'rgba(124, 109, 79, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+          }
+        }
       }
 
-      // Gravel & dry-grass noise speckles
-      for (let k = 0; k < 2000; k++) {
-        ctx.fillStyle = k % 3 === 0 ? 'rgba(168, 150, 120, 0.26)' : k % 3 === 1 ? 'rgba(84, 72, 54, 0.26)' : 'rgba(116, 108, 70, 0.24)';
-        ctx.fillRect((k * 53) % 256, (k * 97) % 256, 2, 2);
+      // Fine gravel, soil & grass-blade micro-texture
+      for (let k = 0; k < 3600; k++) {
+        const gx = (k * 53 + (k % 7) * 11) % 256;
+        const gy = (k * 97 + (k % 13) * 7) % 256;
+        ctx.fillStyle = k % 3 === 0 ? 'rgba(164, 148, 118, 0.18)' : k % 3 === 1 ? 'rgba(68, 60, 44, 0.20)' : 'rgba(96, 104, 62, 0.18)';
+        ctx.fillRect(gx, gy, k % 5 === 0 ? 1 : 2, k % 5 === 0 ? 3 : 2);
       }
 
       const tex = new THREE.CanvasTexture(c);
@@ -652,28 +719,12 @@ export class Track3D {
         this.sceneryGroup.add(cbe);
       }
 
-      // 2. Addis Light Rail Transit (AALRT) Elevated Viaducts & Animated Trains along corridor
-      const viaductFracs = [0.22, 0.52, 0.80];
-      viaductFracs.forEach((frac, idx) => {
-        const viaductIdx = Math.floor(this.spinePoints.length * frac);
-        if (this.spinePoints[viaductIdx]) {
-          const viaduct = createLightRailViaduct3D();
-          const pt = this.spinePoints[viaductIdx];
-          const normal = this.spineNormals[viaductIdx];
-          const tangent = this.spineTangents[viaductIdx];
-          viaduct.position.copy(pt).addScaledVector(normal, -22.5);
-          viaduct.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent);
-          this.sceneryGroup.add(viaduct);
-          const train = viaduct.children.find(c => c.userData.isLrtTrain);
-          if (train) {
-            this.lrtTrains.push({ mesh: train, dir: idx % 2 === 0 ? 1 : -1, offset: idx * 65 });
-          }
-        }
-      });
-
-      // 3. Parallel At-Grade Railway Track & Highway Railway Level Crossing
-      this.buildRailwayCorridor(road);
+      // 2. Continuous Curve-Following Addis Light Rail Transit (AALRT) Elevated Viaduct & Trams
+      this.buildLightRailCorridor(road, stage);
     }
+
+    // 3. Parallel At-Grade Railway Track, Animated Trains & Highway Level Crossings
+    this.buildRailwayCorridor(road, stage);
 
     // 4. Protected Bicycle Lane Bollards & Cyclists (Addis Corridor NMT)
     this.buildBikeLaneDetails(road);
@@ -730,7 +781,7 @@ export class Track3D {
       const tangent = this.spineTangents[i];
 
       const cyclist = createCyclist3D();
-      cyclist.position.copy(pt).addScaledVector(normal, side * 10.1);
+      cyclist.position.copy(pt).addScaledVector(normal, side * 10.55);
       cyclist.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), side > 0 ? tangent : tangent.clone().negate());
       this.sceneryGroup.add(cyclist);
       this.bikeCyclists.push({
@@ -776,7 +827,257 @@ export class Track3D {
     }
   }
 
-  private buildRailwayCorridor(road: RoadManager) {
+  private buildLightRailCorridor(road: RoadManager, stage: RouteStage) {
+    const count = this.spinePoints.length;
+    if (count < 20) return;
+
+    const viaductX = -16.2; // Runs right beside the left sidewalk, clearly visible from the road
+    const deckY = 6.4;
+    const halfW = 3.4; // 6.8m wide twin-track elevated deck
+    const endSeg = stage.id === 3 ? Math.floor(count * 0.56) : count - 4;
+
+    // 1. Continuous curved concrete viaduct deck + metal safety railings + twin steel rails
+    const deckVerts: number[] = [];
+    const deckIndices: number[] = [];
+    const railVerts: number[] = [];
+    const railIndices: number[] = [];
+
+    const pushQuad = (verts: number[], indices: number[], a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3) => {
+      const base = verts.length / 3;
+      verts.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+
+    for (let i = 2; i < endSeg - 1; i++) {
+      const p0 = this.spinePoints[i];
+      const n0 = this.spineNormals[i];
+      const p1 = this.spinePoints[i + 1];
+      const n1 = this.spineNormals[i + 1];
+
+      const c0 = p0.clone().addScaledVector(n0, viaductX);
+      const c1 = p1.clone().addScaledVector(n1, viaductX);
+
+      const l0Top = c0.clone().addScaledVector(n0, -halfW).setY(deckY + 0.5);
+      const r0Top = c0.clone().addScaledVector(n0, halfW).setY(deckY + 0.5);
+      const l1Top = c1.clone().addScaledVector(n1, -halfW).setY(deckY + 0.5);
+      const r1Top = c1.clone().addScaledVector(n1, halfW).setY(deckY + 0.5);
+
+      const l0Bot = l0Top.clone().setY(deckY - 0.55);
+      const r0Bot = r0Top.clone().setY(deckY - 0.55);
+      const l1Bot = l1Top.clone().setY(deckY - 0.55);
+      const r1Bot = r1Top.clone().setY(deckY - 0.55);
+
+      // Top, underside, left & right fascia of concrete viaduct box girder
+      pushQuad(deckVerts, deckIndices, l0Top, l1Top, r1Top, r0Top);
+      pushQuad(deckVerts, deckIndices, r0Bot, r1Bot, l1Bot, l0Bot);
+      pushQuad(deckVerts, deckIndices, l0Bot, l1Bot, l1Top, l0Top);
+      pushQuad(deckVerts, deckIndices, r0Top, r1Top, r1Bot, r0Bot);
+
+      // Top metal safety railings on both edges + twin steel tracks
+      for (const edgeOff of [-halfW + 0.12, halfW - 0.12]) {
+        const e0 = c0.clone().addScaledVector(n0, edgeOff);
+        const e1 = c1.clone().addScaledVector(n1, edgeOff);
+        pushQuad(
+          railVerts,
+          railIndices,
+          e0.clone().setY(deckY + 1.25),
+          e1.clone().setY(deckY + 1.25),
+          e1.clone().setY(deckY + 1.38),
+          e0.clone().setY(deckY + 1.38)
+        );
+      }
+      for (const trackOff of [-1.75, 1.75]) {
+        for (const rOff of [-0.55, 0.55]) {
+          const t0 = c0.clone().addScaledVector(n0, trackOff + rOff);
+          const t1 = c1.clone().addScaledVector(n1, trackOff + rOff);
+          pushQuad(
+            railVerts,
+            railIndices,
+            t0.clone().addScaledVector(n0, -0.06).setY(deckY + 0.56),
+            t1.clone().addScaledVector(n1, -0.06).setY(deckY + 0.56),
+            t1.clone().addScaledVector(n1, 0.06).setY(deckY + 0.56),
+            t0.clone().addScaledVector(n0, 0.06).setY(deckY + 0.56)
+          );
+        }
+      }
+    }
+
+    if (deckVerts.length > 0) {
+      const deckGeo = new THREE.BufferGeometry();
+      deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckVerts, 3));
+      deckGeo.setIndex(deckIndices);
+      deckGeo.computeVertexNormals();
+      const deckMesh = new THREE.Mesh(deckGeo, materials.concretePillar);
+      deckMesh.castShadow = true;
+      deckMesh.receiveShadow = true;
+      this.sceneryGroup.add(deckMesh);
+
+      const railGeo = new THREE.BufferGeometry();
+      railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railVerts, 3));
+      railGeo.setIndex(railIndices);
+      railGeo.computeVertexNormals();
+      this.sceneryGroup.add(new THREE.Mesh(railGeo, materials.smartPole));
+    }
+
+    // 2. Instanced T-shaped Concrete Piers with Blue & White Stripes + Center Catenary Poles
+    const pierSites: { pos: THREE.Vector3; rotY: number }[] = [];
+    const isNearInter = (idx: number) =>
+      road.intersections.some(inter => Math.abs(inter.segmentIndex - idx) <= 3);
+
+    for (let i = 5; i < endSeg - 5; i += 5) {
+      if (isNearInter(i)) continue;
+      const pt = this.spinePoints[i];
+      const normal = this.spineNormals[i];
+      const tangent = this.spineTangents[i];
+      pierSites.push({
+        pos: pt.clone().addScaledVector(normal, viaductX),
+        rotY: Math.atan2(tangent.x, tangent.z)
+      });
+    }
+
+    if (pierSites.length > 0) {
+      const shaftGeo = new THREE.BoxGeometry(1.4, 5.1, 1.4);
+      const blueGeo = new THREE.BoxGeometry(1.46, 2.5, 1.46);
+      const whiteGeo = new THREE.BoxGeometry(1.5, 2.5, 0.48);
+      const capGeo = new THREE.BoxGeometry(5.2, 0.85, 1.8);
+      const poleGeo = new THREE.BoxGeometry(0.18, 4.0, 0.18);
+      const armGeo = new THREE.BoxGeometry(4.4, 0.12, 0.12);
+
+      const shafts = new THREE.InstancedMesh(shaftGeo, materials.concretePillar, pierSites.length);
+      const blues = new THREE.InstancedMesh(blueGeo, materials.lrtBlue, pierSites.length);
+      const whites = new THREE.InstancedMesh(whiteGeo, materials.minibusWhite, pierSites.length);
+      const caps = new THREE.InstancedMesh(capGeo, materials.concretePillar, pierSites.length);
+      const poles = new THREE.InstancedMesh(poleGeo, materials.smartPole, pierSites.length);
+      const arms = new THREE.InstancedMesh(armGeo, materials.smartPole, pierSites.length);
+
+      const dummy = new THREE.Object3D();
+      pierSites.forEach((s, idx) => {
+        dummy.rotation.set(0, s.rotY, 0);
+        dummy.scale.set(1, 1, 1);
+
+        dummy.position.set(s.pos.x, 2.55, s.pos.z);
+        dummy.updateMatrix();
+        shafts.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(s.pos.x, 1.25, s.pos.z);
+        dummy.updateMatrix();
+        blues.setMatrixAt(idx, dummy.matrix);
+        whites.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(s.pos.x, 5.45, s.pos.z);
+        dummy.updateMatrix();
+        caps.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(s.pos.x, 8.9, s.pos.z);
+        dummy.updateMatrix();
+        poles.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(s.pos.x, 10.6, s.pos.z);
+        dummy.updateMatrix();
+        arms.setMatrixAt(idx, dummy.matrix);
+      });
+      this.sceneryGroup.add(shafts, blues, whites, caps, poles, arms);
+    }
+
+    // 3. Animated Blue & White Addis LRT Trams gliding along the elevated viaduct
+    const tramSpecs = [
+      { frac: 0.04, dir: 1, laneOffset: 1.75, speed: 460 },
+      { frac: 0.28, dir: -1, laneOffset: -1.75, speed: 480 },
+      { frac: 0.54, dir: 1, laneOffset: 1.75, speed: 460 },
+      { frac: 0.78, dir: -1, laneOffset: -1.75, speed: 480 }
+    ];
+    for (const spec of tramSpecs) {
+      const idx = Math.floor(count * spec.frac);
+      if (idx >= endSeg || !this.spinePoints[idx]) continue;
+      const tram = createLrtTram3D();
+      tram.position
+        .copy(this.spinePoints[idx])
+        .addScaledVector(this.spineNormals[idx], viaductX + spec.laneOffset);
+      tram.position.y = deckY + 0.56;
+      const dirVec = spec.dir > 0 ? this.spineTangents[idx] : this.spineTangents[idx].clone().negate();
+      tram.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirVec);
+      this.sceneryGroup.add(tram);
+      this.lrtTrams.push({
+        mesh: tram,
+        trackZ: idx * ROAD.SEGMENT_LENGTH,
+        dir: spec.dir,
+        speed: spec.speed,
+        laneOffset: viaductX + spec.laneOffset
+      });
+    }
+
+    // 4. Cross-City Elevated AALRT Viaduct Overpasses spanning ACROSS the road (cars drive underneath!)
+    const crossFracs = [0.14, 0.44, 0.74];
+    for (const frac of crossFracs) {
+      let cIdx = Math.floor(count * frac);
+      while (cIdx < endSeg - 6 && isNearInter(cIdx)) cIdx += 6;
+      if (!this.spinePoints[cIdx]) continue;
+
+      const pt = this.spinePoints[cIdx];
+      const tangent = this.spineTangents[cIdx];
+      const bridgeGroup = new THREE.Group();
+      bridgeGroup.position.copy(pt);
+      bridgeGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent);
+
+      const bridgeSpan = 140;
+      const bridgeY = 7.4;
+
+      // Overhead concrete box girder & railings spanning across both sides of the road
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(bridgeSpan, 1.1, 6.8), materials.concretePillar);
+      deck.position.set(0, bridgeY, 0);
+      deck.castShadow = true;
+      bridgeGroup.add(deck);
+
+      for (const rz of [-3.25, 3.25]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(bridgeSpan, 0.14, 0.1), materials.smartPole);
+        rail.position.set(0, bridgeY + 1.25, rz);
+        bridgeGroup.add(rail);
+      }
+
+      // Twin steel tracks across the overpass
+      for (const tz of [-1.75, 1.75]) {
+        for (const rOff of [-0.55, 0.55]) {
+          const trackRail = new THREE.Mesh(new THREE.BoxGeometry(bridgeSpan, 0.12, 0.1), materials.chrome);
+          trackRail.position.set(0, bridgeY + 0.6, tz + rOff);
+          bridgeGroup.add(trackRail);
+        }
+      }
+
+      // Blue & white striped T-piers placed cleanly outside the road & bike lanes (never blocking traffic)
+      for (const px of [-54, -28, -14.8, 14.8, 28, 54]) {
+        const shaft = new THREE.Mesh(new THREE.BoxGeometry(1.4, bridgeY - 1.0, 1.4), materials.concretePillar);
+        shaft.position.set(px, (bridgeY - 1.0) / 2, 0);
+        bridgeGroup.add(shaft);
+
+        const blueBand = new THREE.Mesh(new THREE.BoxGeometry(1.46, 2.5, 1.46), materials.lrtBlue);
+        blueBand.position.set(px, 1.25, 0);
+        bridgeGroup.add(blueBand);
+
+        const whiteBand = new THREE.Mesh(new THREE.BoxGeometry(0.48, 2.5, 1.5), materials.minibusWhite);
+        whiteBand.position.set(px, 1.25, 0);
+        bridgeGroup.add(whiteBand);
+
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.85, 5.2), materials.concretePillar);
+        cap.position.set(px, bridgeY - 0.95, 0);
+        bridgeGroup.add(cap);
+
+        const pole = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.0, 0.18), materials.smartPole);
+        pole.position.set(px, bridgeY + 2.5, 0);
+        bridgeGroup.add(pole);
+      }
+
+      // Animated Blue & White Addis LRT Tram crossing overhead
+      const crossTram = createLrtTram3D();
+      crossTram.rotation.y = Math.PI / 2;
+      crossTram.position.set(0, bridgeY + 0.62, 1.75);
+      bridgeGroup.add(crossTram);
+      this.crossLrtTrams.push({ mesh: crossTram, progress: frac * 100, speed: 14.0, span: bridgeSpan });
+
+      this.sceneryGroup.add(bridgeGroup);
+    }
+  }
+
+  private buildRailwayCorridor(road: RoadManager, stage: RouteStage) {
     const count = this.spinePoints.length;
     if (count < 30) return;
 
@@ -792,14 +1093,16 @@ export class Track3D {
     const isNearInter = (idx: number) =>
       road.intersections.some(inter => Math.abs(inter.segmentIndex - idx) <= 7);
 
-    // Parallel at-grade railway line on left side (-16.2m from road centerline)
-    for (let i = 6; i < count - 12; i += 2) {
+    const trackEnd = stage.id === 3 ? Math.floor(count * 0.56) : count - 12;
+
+    // Parallel at-grade railway line on left side (-19.5m from road centerline, beside the elevated viaduct piers)
+    for (let i = 6; i < trackEnd; i += 2) {
       if (isNearInter(i)) continue;
       const pt = this.spinePoints[i];
       const normal = this.spineNormals[i];
       const tangent = this.spineTangents[i];
       const rotY = Math.atan2(tangent.x, tangent.z);
-      const trackCenter = pt.clone().addScaledVector(normal, -16.2);
+      const trackCenter = pt.clone().addScaledVector(normal, -19.5);
 
       ballastSites.push({ pos: trackCenter, rotY });
       sleeperSites.push({ pos: trackCenter, rotY });
@@ -840,49 +1143,77 @@ export class Track3D {
         rails.setMatrixAt(idx, dummy.matrix);
       });
       this.sceneryGroup.add(ballasts, sleepers, rails);
+
+      // Animated ground-level passenger trains running along the parallel railway track
+      const trainFracs = stage.id === 3 ? [0.18, 0.42] : [0.15, 0.48, 0.78];
+      for (const frac of trainFracs) {
+        const idx = Math.floor(count * frac);
+        if (!this.spinePoints[idx]) continue;
+        const train = createGroundTrain3D();
+        train.position.copy(this.spinePoints[idx]).addScaledVector(this.spineNormals[idx], -19.5);
+        train.position.y += 0.25;
+        train.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.spineTangents[idx]);
+        this.sceneryGroup.add(train);
+        this.groundTrains.push({
+          mesh: train,
+          trackZ: idx * ROAD.SEGMENT_LENGTH,
+          speed: 520
+        });
+      }
     }
 
-    // Highway Railway Level Crossing (at 62% of the route)
-    const crossIdx = Math.floor(count * 0.62);
-    if (this.spinePoints[crossIdx] && !isNearInter(crossIdx)) {
-      const pt = this.spinePoints[crossIdx];
-      const normal = this.spineNormals[crossIdx];
-      const tangent = this.spineTangents[crossIdx];
-      const crossing = new THREE.Group();
-      crossing.position.copy(pt);
-      crossing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent);
+    // Highway Railway Level Crossings (early route + mid/late route)
+    const crossingFracs = stage.id === 3 ? [0.24, 0.48] : [0.20, 0.62];
+    for (const frac of crossingFracs) {
+      let crossIdx = Math.floor(count * frac);
+      while (crossIdx < trackEnd - 8 && isNearInter(crossIdx)) crossIdx += 8;
+      if (this.spinePoints[crossIdx] && !isNearInter(crossIdx)) {
+        const pt = this.spinePoints[crossIdx];
+        const normal = this.spineNormals[crossIdx];
+        const tangent = this.spineTangents[crossIdx];
+        const crossing = new THREE.Group();
+        crossing.position.copy(pt);
+        crossing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent);
 
-      // Concrete crossing apron & twin steel rails cutting across all 3 lanes
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(20.0, 0.06, 3.6), materials.concretePillar);
-      apron.position.y = 0.08;
-      crossing.add(apron);
+        // Concrete crossing apron & twin steel rails cutting across all 3 lanes & bike lanes
+        const apron = new THREE.Mesh(new THREE.BoxGeometry(22.5, 0.06, 3.6), materials.concretePillar);
+        apron.position.y = 0.08;
+        crossing.add(apron);
 
-      for (const rz of [-0.75, 0.75]) {
-        const crossRail = new THREE.Mesh(new THREE.BoxGeometry(58.0, 0.12, 0.14), railMat);
-        crossRail.position.set(0, 0.13, rz);
-        crossing.add(crossRail);
+        for (const rz of [-0.75, 0.75]) {
+          const crossRail = new THREE.Mesh(new THREE.BoxGeometry(58.0, 0.12, 0.14), railMat);
+          crossRail.position.set(0, 0.13, rz);
+          crossing.add(crossRail);
+        }
+
+        // Red & white railway crossing barrier posts + X crossbuck signs on both shoulders
+        for (const side of [-1, 1]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 3.2, 8), materials.fuelRed);
+          post.position.set(side * 11.4, 1.6, -2.0);
+          crossing.add(post);
+
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 0.14), materials.minibusWhite);
+          arm.position.set(side * 9.8, 2.7, -2.0);
+          arm.rotation.z = side * 0.65;
+          crossing.add(arm);
+
+          const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.15, 0.15), materials.fuelRed);
+          stripe.position.set(side * 9.2, 3.1, -2.0);
+          stripe.rotation.z = side * 0.65;
+          crossing.add(stripe);
+
+          // Classic X-shaped Crossbuck Railway Warning Sign
+          for (const ang of [Math.PI / 4, -Math.PI / 4]) {
+            const blade = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.22, 0.08), materials.minibusWhite);
+            blade.position.set(side * 11.4, 3.45, -2.0);
+            blade.rotation.z = ang;
+            crossing.add(blade);
+          }
+        }
+
+        void normal;
+        this.sceneryGroup.add(crossing);
       }
-
-      // Red & white railway crossing barrier posts on both shoulders
-      for (const side of [-1, 1]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 2.8, 8), materials.fuelRed);
-        post.position.set(side * 10.6, 1.4, -2.0);
-        crossing.add(post);
-
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 0.14), materials.minibusWhite);
-        arm.position.set(side * 9.0, 2.5, -2.0);
-        arm.rotation.z = side * 0.65; // Raised open gate arm
-        crossing.add(arm);
-
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.15, 0.15), materials.fuelRed);
-        stripe.position.set(side * 8.4, 2.9, -2.0);
-        stripe.rotation.z = side * 0.65;
-        crossing.add(stripe);
-      }
-
-      // Keep road alignment clean on curves
-      void normal;
-      this.sceneryGroup.add(crossing);
     }
   }
 
@@ -1032,23 +1363,29 @@ export class Track3D {
       tex.anisotropy = 4;
       return new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: isGlassTower ? 0.28 : 0.82,
-        metalness: isGlassTower ? 0.35 : 0.05
+        emissiveMap: tex,
+        emissive: new THREE.Color(isGlassTower ? '#3d2f18' : '#2d2212'),
+        emissiveIntensity: 0.45,
+        roughness: isGlassTower ? 0.24 : 0.78,
+        metalness: isGlassTower ? 0.38 : 0.08
       });
     };
 
-    // 1. Mid-rise cream, terracotta & sandstone city-block apartments (batched with window facades)
+    // 1. Mid-rise cream, terracotta, ochre, coral, cobalt & teal city-block apartments (batched with window facades)
     if (midRiseSites.length > 0) {
       const boxGeo = new THREE.BoxGeometry(12, 14, 10);
       const roofGeo = new THREE.BoxGeometry(12.4, 0.6, 10.4);
       const creamMat = makeFacadeMat('#e2d4bc', '#c8b89d', '#293241', 5, 5, false);
       const terraMat = makeFacadeMat('#be6a48', '#964e32', '#262930', 5, 5, false);
       const ochreMat = makeFacadeMat('#d4a359', '#b0823d', '#2b303a', 5, 5, false);
-      const buckets = [
-        { sites: midRiseSites.filter((_, idx) => idx % 3 === 0), mat: creamMat },
-        { sites: midRiseSites.filter((_, idx) => idx % 3 === 1), mat: terraMat },
-        { sites: midRiseSites.filter((_, idx) => idx % 3 === 2), mat: ochreMat }
-      ];
+      const coralMat = makeFacadeMat('#d97a5c', '#b3593e', '#293241', 5, 5, false);
+      const cobaltMat = makeFacadeMat('#4a76a8', '#345882', '#1e293b', 5, 5, false);
+      const tealMat = makeFacadeMat('#3d8579', '#2b635a', '#1e293b', 5, 5, false);
+      const mats = [creamMat, terraMat, ochreMat, coralMat, cobaltMat, tealMat];
+      const buckets = mats.map((mat, mIdx) => ({
+        sites: midRiseSites.filter((_, idx) => idx % mats.length === mIdx),
+        mat
+      }));
 
       for (const { sites, mat } of buckets) {
         if (!sites.length) continue;
@@ -1404,6 +1741,7 @@ export class Track3D {
       created.userData.canCastShadow =
         sprite.type.startsWith('TRAFFIC_') ||
         sprite.type.startsWith('SCENERY_BUILDING_') ||
+        sprite.type === 'SCENERY_ETHIO_GATE' ||
         sprite.type === 'CHECKPOINT_GATE';
     }
     return created;
@@ -1686,8 +2024,10 @@ export class Track3D {
         b.userData.isBuilding = true;
         return b;
       }
+      case 'SCENERY_ETHIO_GATE':
+        return createCheckpointGate3D('WELCOME');
       case 'CHECKPOINT_GATE':
-        return createCheckpointGate3D();
+        return createCheckpointGate3D('FINISH');
       default:
         return null;
     }
@@ -1740,14 +2080,48 @@ export class Track3D {
     // Animate rigged GLB human characters (Idle / Walk)
     updateHumanAnimations(dt);
 
-    // Animate LRT Trains along 240m viaducts
-    this.lrtProgress += dt * 16.0;
-    for (const train of this.lrtTrains) {
-      const p = (this.lrtProgress + train.offset) % 200;
-      train.mesh.position.z = train.dir > 0 ? -100 + p : 100 - p;
+    // Animate Blue & White Addis LRT Trams along the elevated viaduct
+    for (const tram of this.lrtTrams) {
+      tram.trackZ = (tram.trackZ + tram.dir * tram.speed * dt + totalTrackZ) % totalTrackZ;
+      let dist = tram.trackZ - playerZ;
+      if (dist < -totalTrackZ / 2) dist += totalTrackZ;
+      if (dist > totalTrackZ / 2) dist -= totalTrackZ;
+      if (dist < -3500 || dist > 6500) {
+        tram.mesh.visible = false;
+        continue;
+      }
+      tram.mesh.visible = true;
+      const { pos, tangent, normal } = this.getPointAtZ(tram.trackZ);
+      tram.mesh.position.copy(pos).addScaledVector(normal, tram.laneOffset);
+      tram.mesh.position.y = 6.96;
+      const dirVec = tram.dir > 0 ? tangent : tangent.clone().negate();
+      tram.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirVec);
     }
 
-    // Move 3D cyclists along the green bicycle lanes & spin their wheels
+    // Animate overhead cross-city Addis LRT trams passing above the road
+    for (const ct of this.crossLrtTrams) {
+      ct.progress = (ct.progress + ct.speed * dt) % ct.span;
+      ct.mesh.position.x = -ct.span / 2 + ct.progress;
+    }
+
+    // Move at-grade passenger trains along the parallel railway corridor
+    for (const gt of this.groundTrains) {
+      gt.trackZ = (gt.trackZ + gt.speed * dt) % totalTrackZ;
+      let dist = gt.trackZ - playerZ;
+      if (dist < -totalTrackZ / 2) dist += totalTrackZ;
+      if (dist > totalTrackZ / 2) dist -= totalTrackZ;
+      if (dist < -3500 || dist > 6500) {
+        gt.mesh.visible = false;
+        continue;
+      }
+      gt.mesh.visible = true;
+      const { pos, tangent, normal } = this.getPointAtZ(gt.trackZ);
+      gt.mesh.position.copy(pos).addScaledVector(normal, -19.5);
+      gt.mesh.position.y += 0.25;
+      gt.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent);
+    }
+
+    // Move 3D cyclists along the red bicycle lanes & spin their wheels
     for (const c of this.bikeCyclists) {
       c.trackZ = (c.trackZ + c.side * c.speed * dt + totalTrackZ) % totalTrackZ;
       let dist = c.trackZ - playerZ;
@@ -1759,7 +2133,7 @@ export class Track3D {
       }
       c.mesh.visible = true;
       const { pos, tangent, normal } = this.getPointAtZ(c.trackZ);
-      c.mesh.position.copy(pos).addScaledVector(normal, c.side * 10.1);
+      c.mesh.position.copy(pos).addScaledVector(normal, c.side * 10.55);
       c.mesh.position.y += 0.02;
       c.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), c.side > 0 ? tangent : tangent.clone().negate());
       for (const w of c.wheels) {

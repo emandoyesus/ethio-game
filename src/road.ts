@@ -183,7 +183,7 @@ export class RoadManager {
   private populateTrack(stage: RouteStage, trafficFlow: TrafficFlow = 'ONE_WAY') {
     const total = this.totalSegments;
 
-    // Checkpoint gate at finish
+    // Checkpoint gate at finish + Ethiopian tricolor overhead banners along the route
     const finishSeg = this.segments[total - 20];
     if (finishSeg) {
       finishSeg.sprites.push({
@@ -191,6 +191,16 @@ export class RoadManager {
         offset: 0,
         zOffset: 0
       });
+    }
+    for (const gateSegIdx of [18, Math.floor(total * 0.38), Math.floor(total * 0.72)]) {
+      const gSeg = this.segments[gateSegIdx];
+      if (gSeg) {
+        gSeg.sprites.push({
+          type: 'SCENERY_ETHIO_GATE',
+          offset: 0,
+          zOffset: 0
+        });
+      }
     }
 
     const intersectionFracs = stage.id === 1
@@ -206,42 +216,62 @@ export class RoadManager {
       return intersectionSegs.some(iseg => Math.abs(segIdx - iseg) <= margin);
     };
 
-    // Roadside Scenery (Trees, Lights, Billboards, Shrubs & Litter Bins)
-    for (let i = 10; i < total - 30; i += 4) {
+    // Boulevard Golden Lamp Posts & Palm Trees on both sides (rhythmic Addis corridor)
+    for (let i = 8; i < total - 30; i += 3) {
       if (isNearSpecialZone(i, 6)) continue;
       const seg = this.segments[i];
-      const isLeft = ((i - 10) / 4) % 2 === 0;
-      const side = isLeft ? -1.55 - Math.random() * 0.45 : 1.55 + Math.random() * 0.45;
-
-      let sceneryType: SpriteType;
-      const roll = Math.random();
-      if (stage.id === 3 && i > total * 0.55) {
-        sceneryType = roll > 0.5 ? 'SCENERY_EUCALYPTUS' : roll > 0.2 ? 'SCENERY_ACACIA' : 'SCENERY_SHRUB';
-      } else {
-        if (roll < 0.30) sceneryType = 'SCENERY_LAMP';
-        else if (roll < 0.46) sceneryType = stage.id === 2 || roll < 0.38 ? 'SCENERY_PALM' : 'SCENERY_ACACIA';
-        else if (roll < 0.64) sceneryType = 'SCENERY_EUCALYPTUS';
-        else if (roll < 0.78) sceneryType = 'SCENERY_SHRUB';
-        else if (roll < 0.89) sceneryType = 'SCENERY_LITTER_BIN';
-        else sceneryType = 'SCENERY_BILLBOARD';
+      const inMountainForest = stage.id === 3 && i > total * 0.55;
+      if (inMountainForest) {
+        const side = ((i - 8) / 3) % 2 === 0 ? -1 : 1;
+        const roll = Math.random();
+        seg.sprites.push({
+          type: roll > 0.5 ? 'SCENERY_EUCALYPTUS' : roll > 0.2 ? 'SCENERY_ACACIA' : 'SCENERY_SHRUB',
+          offset: side * (1.6 + Math.random() * 0.35)
+        });
+        continue;
       }
 
-      const finalOffset = sceneryType === 'SCENERY_LITTER_BIN'
-        ? (isLeft ? -1.42 : 1.42)
-        : side;
-
-      seg.sprites.push({
-        type: sceneryType,
-        offset: finalOffset
-      });
+      const isLampSlot = ((i - 8) / 3) % 2 === 0;
+      for (const side of [-1, 1]) {
+        if (isLampSlot) {
+          seg.sprites.push({
+            type: 'SCENERY_LAMP',
+            offset: side * 1.07
+          });
+        } else {
+          // Alternating palm trees and occasional billboards/eucalyptus/bins between lamp posts
+          const roll = Math.random();
+          if (roll < 0.62) {
+            seg.sprites.push({
+              type: 'SCENERY_PALM',
+              offset: side * 1.62
+            });
+          } else if (roll < 0.80) {
+            seg.sprites.push({
+              type: 'SCENERY_BILLBOARD',
+              offset: side * 1.75
+            });
+          } else if (roll < 0.92) {
+            seg.sprites.push({
+              type: 'SCENERY_EUCALYPTUS',
+              offset: side * 1.68
+            });
+          } else {
+            seg.sprites.push({
+              type: 'SCENERY_LITTER_BIN',
+              offset: side * 1.42
+            });
+          }
+        }
+      }
     }
 
-    // Roadside Buildings forming front-row city blocks with side-street gaps
-    const buildingStep = stage.id === 3 ? 8 : 5;
-    for (let i = 12; i < total - 32; i += buildingStep) {
-      if (isNearSpecialZone(i, 8)) continue;
-      // Periodic cross-alley / side-street gap every 5 blocks
-      if ((Math.floor(i / buildingStep) % 6) === 0) continue;
+    // Roadside Buildings forming dense front-row city blocks with side-street gaps
+    const buildingStep = stage.id === 3 ? 5 : 3;
+    for (let i = 10; i < total - 30; i += buildingStep) {
+      if (isNearSpecialZone(i, 7)) continue;
+      // Periodic cross-alley / side-street gap every 7 blocks
+      if ((Math.floor(i / buildingStep) % 8) === 0) continue;
       // Upper Entoto mountain climb transitions from urban Merkato to mountain forest
       if (stage.id === 3 && i > total * 0.6 && Math.random() < 0.7) continue;
 
@@ -250,9 +280,12 @@ export class RoadManager {
 
       const sides = [-1, 1];
       for (const dir of sides) {
-        // Leave occasional courtyard/lot gaps for natural skyline variety
-        if (Math.random() < 0.16) continue;
-        const offset = dir * (2.45 + Math.random() * 1.15);
+        // Leave occasional narrow courtyard/lot gaps for natural skyline variety
+        if (Math.random() < 0.06) continue;
+        // Keep left-side buildings cleanly behind the elevated Addis LRT viaduct (-16.2m)
+        const offset = dir < 0
+          ? dir * (2.68 + Math.random() * 0.65)
+          : dir * (2.25 + Math.random() * 0.75);
         const roll = Math.random();
         let bType: SpriteType;
         if (stage.id === 2) {
