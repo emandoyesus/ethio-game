@@ -315,18 +315,24 @@ export const materials = {
   bldgOchre: new THREE.MeshStandardMaterial({ map: createFacadeTexture('#cfa568'), color: 0xffffff, roughness: 0.85 }),
   bldgSage: new THREE.MeshStandardMaterial({ map: createFacadeTexture('#95a391'), color: 0xffffff, roughness: 0.87 }),
   bldgConcrete: new THREE.MeshStandardMaterial({ map: createFacadeTexture('#a4a097'), color: 0xffffff, roughness: 0.88 }),
+  bldgCoral: new THREE.MeshStandardMaterial({ map: createFacadeTexture('#d97a5c'), color: 0xffffff, roughness: 0.85 }),
+  bldgCobalt: new THREE.MeshStandardMaterial({ map: createFacadeTexture('#4a76a8'), color: 0xffffff, roughness: 0.82 }),
+  bldgTeal: new THREE.MeshStandardMaterial({ map: createFacadeTexture('#3d8579'), color: 0xffffff, roughness: 0.84 }),
+  bldgMustard: new THREE.MeshStandardMaterial({ map: createFacadeTexture('#d9a441'), color: 0xffffff, roughness: 0.84 }),
   bldgDarkTrim: new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.72 }),
   bldgDoorWood: new THREE.MeshStandardMaterial({ color: 0x5c3621, roughness: 0.78 }),
   bldgReflectiveGlass: new THREE.MeshPhysicalMaterial({
-    color: 0x16293d,
-    roughness: 0.07,
-    metalness: 0.28,
+    color: 0x263f57,
+    emissive: 0x3b2a14,
+    emissiveIntensity: 0.25,
+    roughness: 0.08,
+    metalness: 0.32,
     clearcoat: 1.0,
     clearcoatRoughness: 0.05,
     reflectivity: 1.0,
-    envMapIntensity: 1.65
+    envMapIntensity: 1.9
   }),
-  bldgWindowLit: new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 0.55, roughness: 0.2 }),
+  bldgWindowLit: new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.65, roughness: 0.2 }),
   bldgWindowDark: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.25, metalness: 0.45 }),
   bldgGlassBlue: new THREE.MeshStandardMaterial({ color: 0x2c4a5e, roughness: 0.16, metalness: 0.65 }),
   bldgRoofRed: new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.75 }),
@@ -2123,27 +2129,67 @@ export function createPalmTree3D(): THREE.Group {
   return group;
 }
 
+const billboardConfigs = [
+  { am: 'የኢትዮጵያ ቡና', en: 'ETHIOPIAN COFFEE • BUNNA', bg: '#14532d', accent: '#f59e0b', fg: '#fef3c7' },
+  { am: 'አዲስ አበባ', en: 'ADDIS ABABA • CORRIDOR', bg: '#1e3a8a', accent: '#facc15', fg: '#ffffff' },
+  { am: 'ኢትዮ ቴሌኮም', en: 'ETHIO TELECOM • 5G', bg: '#065f46', accent: '#34d399', fg: '#ecfdf5' },
+  { am: 'ሰላም ኢትዮጵያ', en: 'VISIT ETHIOPIA', bg: '#7f1d1d', accent: '#fbbf24', fg: '#fef2f2' }
+];
+
+const billboardMaterials: THREE.MeshStandardMaterial[] = billboardConfigs.map(cfg => {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  g.fillStyle = cfg.bg;
+  g.fillRect(0, 0, 512, 256);
+  // Ethiopian tricolor top accent bar
+  g.fillStyle = '#078930';
+  g.fillRect(0, 0, 171, 14);
+  g.fillStyle = '#fcdd09';
+  g.fillRect(171, 0, 170, 14);
+  g.fillStyle = '#da121a';
+  g.fillRect(341, 0, 171, 14);
+
+  g.strokeStyle = cfg.accent;
+  g.lineWidth = 8;
+  g.strokeRect(10, 22, 492, 224);
+
+  g.fillStyle = cfg.fg;
+  g.textAlign = 'center';
+  g.font = 'bold 58px "Noto Sans Ethiopic", sans-serif';
+  g.fillText(cfg.am, 256, 122);
+  g.fillStyle = cfg.accent;
+  g.font = 'bold 26px sans-serif';
+  g.fillText(cfg.en, 256, 184);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0x2b2518, roughness: 0.4 });
+});
+
 // 17. Commercial Addis Billboard (የንግድ ማስታወቂያ)
 export function createBillboard3D(): THREE.Group {
   const group = new THREE.Group();
 
   // Two support pillars
-  const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 4.5, 6), materials.concretePillar);
-  postL.position.set(-1.6, 2.25, 0);
+  const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 4.6, 6), materials.concretePillar);
+  postL.position.set(-1.6, 2.3, 0);
   group.add(postL);
 
-  const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 4.5, 6), materials.concretePillar);
-  postR.position.set(1.6, 2.25, 0);
+  const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 4.6, 6), materials.concretePillar);
+  postR.position.set(1.6, 2.3, 0);
   group.add(postR);
 
-  // Billboard Board Panel
-  const board = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 0.18), materials.minibusWhite);
-  board.position.set(0, 5.0, 0);
+  // Billboard Board Frame
+  const board = new THREE.Mesh(new THREE.BoxGeometry(4.5, 2.4, 0.18), materials.bldgDarkTrim);
+  board.position.set(0, 5.1, 0);
   group.add(board);
 
-  // Billboard Colorful Face (St. George Beer / Bunna Coffee motif)
-  const face = new THREE.Mesh(new THREE.BoxGeometry(3.9, 1.9, 0.2), materials.minibusBlue);
-  face.position.set(0, 5.0, 0.02);
+  // Billboard Colorful Amharic Face (both front & back so it reads clearly from either direction)
+  const faceMat = billboardMaterials[Math.floor(Math.random() * billboardMaterials.length)];
+  const face = new THREE.Mesh(new THREE.BoxGeometry(4.25, 2.15, 0.22), faceMat);
+  face.position.set(0, 5.1, 0);
   group.add(face);
 
   return group;
@@ -2165,28 +2211,75 @@ export function createTaxiSign3D(): THREE.Group {
   return group;
 }
 
-// 19. Highway Checkpoint Finish Gantry (የመድረሻ ኬላ)
-export function createCheckpointGate3D(): THREE.Group {
+function makeEthioGateBannerMat(am: string, en: string): THREE.MeshStandardMaterial {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 192;
+  const g = c.getContext('2d')!;
+  // Ethiopian tricolor horizontal bands (Green, Yellow, Red)
+  g.fillStyle = '#078930';
+  g.fillRect(0, 0, 1024, 64);
+  g.fillStyle = '#fcdd09';
+  g.fillRect(0, 64, 1024, 64);
+  g.fillStyle = '#da121a';
+  g.fillRect(0, 128, 1024, 64);
+
+  // Dark center plaque for crisp Amharic & English legibility
+  g.fillStyle = 'rgba(15, 23, 42, 0.86)';
+  g.fillRect(140, 22, 744, 148);
+  g.strokeStyle = '#fcdd09';
+  g.lineWidth = 5;
+  g.strokeRect(140, 22, 744, 148);
+
+  g.fillStyle = '#fef3c7';
+  g.textAlign = 'center';
+  g.font = 'bold 54px "Noto Sans Ethiopic", sans-serif';
+  g.fillText(am, 512, 88);
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 30px sans-serif';
+  g.fillText(en, 512, 142);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0x3a3220, roughness: 0.35 });
+}
+
+const ethioFinishBannerMat = makeEthioGateBannerMat('መድረሻ  •  የመጨረሻ ኬላ', 'FINISH  •  CHECKPOINT');
+const ethioWelcomeBannerMat = makeEthioGateBannerMat('እንኳን ደህና መጡ  •  አዲስ አበባ', 'ADDIS ABABA  •  ETHIOPIA');
+
+// 19. Highway Checkpoint & Ethiopian Tricolor Overhead Gate (የመድረሻ ኬላ / የኢትዮጵያ በር)
+export function createCheckpointGate3D(variant: 'FINISH' | 'WELCOME' = 'FINISH'): THREE.Group {
   const group = new THREE.Group();
 
-  // Left & Right Gantry Towers
-  const towerGeo = new THREE.BoxGeometry(0.6, 8.0, 0.6);
-  const towerL = new THREE.Mesh(towerGeo, materials.concretePillar);
-  towerL.position.set(-11.0, 4.0, 0);
+  // Left & Right Gantry Towers spanning outside the bike lanes
+  const towerGeo = new THREE.BoxGeometry(0.7, 8.2, 0.7);
+  const towerL = new THREE.Mesh(towerGeo, materials.ornateGold);
+  towerL.position.set(-11.4, 4.1, 0);
   group.add(towerL);
 
-  const towerR = new THREE.Mesh(towerGeo, materials.concretePillar);
-  towerR.position.set(11.0, 4.0, 0);
+  const towerR = new THREE.Mesh(towerGeo, materials.ornateGold);
+  towerR.position.set(11.4, 4.1, 0);
   group.add(towerR);
 
+  // Decorative base plinths
+  const plinthGeo = new THREE.BoxGeometry(1.15, 1.0, 1.15);
+  const plinthL = new THREE.Mesh(plinthGeo, materials.bldgDarkTrim);
+  plinthL.position.set(-11.4, 0.5, 0);
+  group.add(plinthL);
+
+  const plinthR = new THREE.Mesh(plinthGeo, materials.bldgDarkTrim);
+  plinthR.position.set(11.4, 0.5, 0);
+  group.add(plinthR);
+
   // Overhead Cross Truss
-  const truss = new THREE.Mesh(new THREE.BoxGeometry(23.0, 1.2, 1.0), materials.concretePillar);
-  truss.position.set(0, 7.8, 0);
+  const truss = new THREE.Mesh(new THREE.BoxGeometry(23.8, 0.85, 0.9), materials.bldgDarkTrim);
+  truss.position.set(0, 8.0, 0);
   group.add(truss);
 
-  // Illuminated Finish Banner
-  const banner = new THREE.Mesh(new THREE.BoxGeometry(18.0, 1.6, 0.2), materials.gold);
-  banner.position.set(0, 7.8, 0.55);
+  // Ethiopian Tricolor Overhead Banner (both sides visible)
+  const bannerMat = variant === 'FINISH' ? ethioFinishBannerMat : ethioWelcomeBannerMat;
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(20.0, 2.2, 0.25), bannerMat);
+  banner.position.set(0, 7.6, 0);
   group.add(banner);
 
   return group;
@@ -2235,80 +2328,193 @@ export function createLightRailViaduct3D(): THREE.Group {
   const group = new THREE.Group();
 
   // 240m Elevated Twin-Track Concrete Viaduct Deck
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.2, 240), materials.concretePillar);
-  deck.position.set(0, 6.2, 0);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.1, 240), materials.concretePillar);
+  deck.position.set(0, 6.4, 0);
   group.add(deck);
 
-  // Concrete safety parapet walls along deck edges
+  // Low concrete edge curbs + silver metal safety railings along both deck edges
   for (const px of [-4.15, 4.15]) {
-    const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.9, 240), materials.bldgConcrete);
-    parapet.position.set(px, 7.25, 0);
-    group.add(parapet);
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, 240), materials.bldgConcrete);
+    curb.position.set(px, 7.1, 0);
+    group.add(curb);
+
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 240), materials.smartPole);
+    topRail.position.set(px, 7.95, 0);
+    group.add(topRail);
+
+    const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 240), materials.smartPole);
+    midRail.position.set(px, 7.55, 0);
+    group.add(midRail);
+  }
+  for (let z = -116; z <= 116; z += 4) {
+    for (const px of [-4.15, 4.15]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.85, 0.06), materials.smartPole);
+      post.position.set(px, 7.55, z);
+      group.add(post);
+    }
   }
 
-  // Concrete Piers & Overhead Catenary Gantry Poles
+  // Twin steel tracks on top of the viaduct deck
+  for (const trackX of [-2.1, 2.1]) {
+    for (const railOff of [-0.65, 0.65]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 240), materials.chrome);
+      rail.position.set(trackX + railOff, 7.0, 0);
+      group.add(rail);
+    }
+  }
+
+  // Overhead catenary contact wires along both tracks
+  for (const wireX of [-2.1, 2.1]) {
+    const wire = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 240), materials.signalHousing);
+    wire.position.set(wireX, 10.65, 0);
+    group.add(wire);
+  }
+
+  // T-shaped Concrete Piers with iconic Addis blue & white painted columns + center catenary poles
   for (let z = -105; z <= 105; z += 30) {
-    const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.05, 6.2, 8), materials.concretePillar);
-    pier.position.set(0, 3.1, z);
+    // Pier shaft
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(1.5, 5.1, 1.5), materials.concretePillar);
+    pier.position.set(0, 2.55, z);
     group.add(pier);
 
-    const catenaryPole = new THREE.Mesh(new THREE.BoxGeometry(0.2, 4.2, 0.2), materials.smartPole);
-    catenaryPole.position.set(-3.9, 8.9, z);
+    // Blue & white painted vertical stripes on lower pier (iconic AALRT look)
+    const blueBand = new THREE.Mesh(new THREE.BoxGeometry(1.56, 2.6, 1.56), materials.lrtBlue);
+    blueBand.position.set(0, 1.3, z);
+    group.add(blueBand);
+    const whiteStripe = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.6, 0.52), materials.minibusWhite);
+    whiteStripe.position.set(0, 1.3, z);
+    group.add(whiteStripe);
+
+    // T-shaped concrete pier cap supporting the deck
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.95, 1.9), materials.concretePillar);
+    cap.position.set(0, 5.45, z);
+    group.add(cap);
+
+    // Center double-arm catenary gantry pole
+    const catenaryPole = new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.4, 0.22), materials.smartPole);
+    catenaryPole.position.set(0, 9.15, z);
     group.add(catenaryPole);
 
-    const crossArm = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.14, 0.14), materials.smartPole);
-    crossArm.position.set(-1.6, 10.9, z);
+    const crossArm = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.14, 0.14), materials.smartPole);
+    crossArm.position.set(0, 10.85, z);
     group.add(crossArm);
   }
 
   // Elevated AALRT Station Canopy (Arched translucent roof)
-  const canopyGeo = new THREE.CylinderGeometry(5.6, 5.6, 38, 12, 1, true, -Math.PI * 0.36, Math.PI * 0.72);
+  const canopyGeo = new THREE.CylinderGeometry(5.6, 5.6, 36, 12, 1, true, -Math.PI * 0.36, Math.PI * 0.72);
   canopyGeo.rotateX(Math.PI / 2);
   const stationCanopy = new THREE.Mesh(canopyGeo, materials.lrtCanopy);
-  stationCanopy.position.set(0, 7.8, 0);
+  stationCanopy.position.set(0, 8.2, 0);
   group.add(stationCanopy);
 
-  // Articulated 3-Car Blue & White Addis LRT Tram (moves along viaduct)
+  // Articulated 3-Car Blue & White Addis LRT Tram (moves along viaduct on right track)
+  const tram = createLrtTram3D();
+  tram.position.set(2.1, 7.05, 0);
+  tram.userData.isLrtTrain = true;
+  group.add(tram);
+
+  return group;
+}
+
+export function createLrtTram3D(): THREE.Group {
   const tram = new THREE.Group();
-  tram.position.set(0, 7.0, 0);
 
   for (const carZ of [-10.6, 0, 10.6]) {
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(2.75, 1.3, 9.6), materials.lrtBlue);
-    lower.position.set(0, 0.85, carZ);
+    // Lower blue skirt
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.65, 9.6), materials.lrtBlue);
+    lower.position.set(0, 0.5, carZ);
     tram.add(lower);
 
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(2.7, 1.25, 9.5), materials.minibusWhite);
-    upper.position.set(0, 2.1, carZ);
+    // Crisp white main body
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(2.52, 1.75, 9.5), materials.minibusWhite);
+    upper.position.set(0, 1.7, carZ);
     tram.add(upper);
 
-    const windows = new THREE.Mesh(new THREE.BoxGeometry(2.76, 0.85, 8.6), materials.glass);
-    windows.position.set(0, 2.05, carZ);
+    // Sky-blue roof band
+    const roofBand = new THREE.Mesh(new THREE.BoxGeometry(2.54, 0.28, 9.55), materials.lrtBlue);
+    roofBand.position.set(0, 2.7, carZ);
+    tram.add(roofBand);
+
+    // Large dark panoramic windows
+    const windows = new THREE.Mesh(new THREE.BoxGeometry(2.58, 1.05, 8.4), materials.glass);
+    windows.position.set(0, 1.85, carZ);
     tram.add(windows);
   }
 
   // Articulated accordion bellows between cars
   for (const jointZ of [-5.3, 5.3]) {
-    const bellows = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.35, 1.1), materials.signalHousing);
-    bellows.position.set(0, 1.45, jointZ);
+    const bellows = new THREE.Mesh(new THREE.BoxGeometry(2.25, 2.35, 1.1), materials.signalHousing);
+    bellows.position.set(0, 1.5, jointZ);
     tram.add(bellows);
   }
 
-  // Front & rear windshields + headlights + roof pantograph
+  // Front & rear dark windshields + headlights + roof pantograph
   for (const dir of [-1, 1]) {
-    const ws = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.2, 0.12), materials.glass);
-    ws.position.set(0, 1.9, dir * 15.42);
+    const cabFrame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.7, 0.14), materials.signalHousing);
+    cabFrame.position.set(0, 1.7, dir * 15.4);
+    tram.add(cabFrame);
+
+    const ws = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.25, 0.16), materials.glass);
+    ws.position.set(0, 1.9, dir * 15.44);
     tram.add(ws);
 
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.18, 0.12), materials.headlightOn);
-    hl.position.set(0, 0.75, dir * 15.42);
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.2, 0.16), materials.headlightOn);
+    hl.position.set(0, 0.65, dir * 15.44);
     tram.add(hl);
   }
-  const pantograph = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.8, 1.4), materials.chrome);
-  pantograph.position.set(0, 3.1, 0);
+  const pantograph = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.85, 1.4), materials.chrome);
+  pantograph.position.set(0, 3.25, 0);
   tram.add(pantograph);
 
-  tram.userData.isLrtTrain = true;
-  group.add(tram);
+  return tram;
+}
+
+// 21b. Ethio-Djibouti / Addis At-Grade Passenger Train (ለምድር ባቡር መስመር)
+export function createGroundTrain3D(): THREE.Group {
+  const group = new THREE.Group();
+
+  // Locomotive + 2 passenger coaches
+  const carOffsets = [-11.5, 0, 11.5];
+  carOffsets.forEach((cz, idx) => {
+    const isLoco = idx === 2;
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(2.85, isLoco ? 2.8 : 2.6, 10.4),
+      isLoco ? materials.evTeal : materials.minibusWhite
+    );
+    body.position.set(0, isLoco ? 1.65 : 1.55, cz);
+    body.castShadow = true;
+    group.add(body);
+
+    // Ethiopian tricolor / gold waist stripe
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(2.9, 0.28, 10.42),
+      idx === 0 ? materials.bldgAwningGreen : idx === 1 ? materials.gold : materials.fuelRed
+    );
+    stripe.position.set(0, 1.05, cz);
+    group.add(stripe);
+
+    // Side passenger windows
+    if (!isLoco) {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.78, 8.8), materials.glass);
+      win.position.set(0, 2.05, cz);
+      group.add(win);
+    } else {
+      const cabWin = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.95, 0.14), materials.glass);
+      cabWin.position.set(0, 2.2, cz + 5.22);
+      group.add(cabWin);
+
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.24, 0.14), materials.headlightOn);
+      hl.position.set(0, 0.95, cz + 5.22);
+      group.add(hl);
+    }
+  });
+
+  // Couplers between cars
+  for (const jointZ of [-5.75, 5.75]) {
+    const coupler = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.2, 1.2), materials.signalHousing);
+    coupler.position.set(0, 1.2, jointZ);
+    group.add(coupler);
+  }
 
   return group;
 }
@@ -2555,7 +2761,10 @@ const shopSignConfigs = [
   { am: 'ሱፐርማርኬት', en: 'SUPERMARKET', bg: '#1d4ed8', fg: '#ffffff', border: '#93c5fd' },
   { am: 'ዳቦ ቤት', en: 'DABO • BAKERY', bg: '#7c2d12', fg: '#fef3c7', border: '#f59e0b' },
   { am: 'ፋርማሲ', en: 'PHARMACY', bg: '#065f46', fg: '#ecfdf5', border: '#34d399' },
-  { am: 'ሬስቶራንት', en: 'RESTAURANT', bg: '#7f1d1d', fg: '#fef2f2', border: '#fca5a5' }
+  { am: 'ሬስቶራንት', en: 'RESTAURANT', bg: '#7f1d1d', fg: '#fef2f2', border: '#fca5a5' },
+  { am: 'ባንክ', en: 'ETHIO BANK', bg: '#4c1d95', fg: '#fef3c7', border: '#facc15' },
+  { am: 'ካፌ እና ኬክ', en: 'CAFE & PASTRY', bg: '#9a3412', fg: '#fffbeb', border: '#fdba74' },
+  { am: 'ኤሌክትሮኒክስ', en: 'ELECTRONICS', bg: '#0f172a', fg: '#e0f2fe', border: '#38bdf8' }
 ];
 
 const shopSignMaterials: THREE.MeshStandardMaterial[] = shopSignConfigs.map(cfg => {
@@ -2576,7 +2785,7 @@ const shopSignMaterials: THREE.MeshStandardMaterial[] = shopSignConfigs.map(cfg 
   g.fillText(cfg.en, 256, 102);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 });
+  return new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0x3b3222, roughness: 0.42 });
 });
 
 const buildingWallPalette = [
@@ -2585,6 +2794,10 @@ const buildingWallPalette = [
   () => materials.bldgOchre,
   () => materials.bldgStuccoTerracotta,
   () => materials.bldgSage,
+  () => materials.bldgCoral,
+  () => materials.bldgCobalt,
+  () => materials.bldgTeal,
+  () => materials.bldgMustard,
   () => materials.bldgConcrete
 ];
 
@@ -2596,8 +2809,9 @@ export function createBuilding3D(variant: 'APARTMENT' | 'SHOP' | 'TOWER' | 'HOUS
   const tankMat = Math.random() > 0.35 ? materials.bldgWaterTank : materials.bldgWaterTankBlack;
 
   if (variant === 'SHOP') {
+    const floors = 2 + Math.floor(Math.random() * 2);
     const w = 11.4;
-    const h = 7.4;
+    const h = 3.8 + (floors - 1) * 3.4;
     const d = 8.2;
     const wallParts: THREE.BufferGeometry[] = [
       placeGeo(new THREE.BoxGeometry(w, h, d), 0, h / 2, 0),
@@ -2625,15 +2839,21 @@ export function createBuilding3D(variant: 'APARTMENT' | 'SHOP' | 'TOWER' | 'HOUS
       placeGeo(new THREE.BoxGeometry(2.6, 2.2, 0.12), -3.25, 1.45, d / 2 + 0.05),
       placeGeo(new THREE.BoxGeometry(2.6, 2.2, 0.12), 3.25, 1.45, d / 2 + 0.05)
     ];
-    // Upper floor reflective window grid (front & side elevations)
-    for (const wx of [-3.4, 0, 3.4]) {
-      trimParts.push(placeGeo(new THREE.BoxGeometry(2.15, 1.45, 0.12), wx, 5.45, d / 2 + 0.04));
-      glassParts.push(placeGeo(new THREE.BoxGeometry(1.9, 1.2, 0.16), wx, 5.45, d / 2 + 0.06));
-    }
-    for (const side of [-1, 1]) {
-      for (const wz of [-2.0, 2.0]) {
-        trimParts.push(placeGeo(new THREE.BoxGeometry(0.12, 1.35, 1.85), side * (w / 2 + 0.04), 5.45, wz));
-        glassParts.push(placeGeo(new THREE.BoxGeometry(0.16, 1.1, 1.6), side * (w / 2 + 0.06), 5.45, wz));
+    const litParts: THREE.BufferGeometry[] = [];
+    // Upper floor reflective & warm-lit window grid (front & side elevations)
+    for (let f = 1; f < floors; f++) {
+      const wy = 5.45 + (f - 1) * 3.4;
+      for (const wx of [-3.4, 0, 3.4]) {
+        trimParts.push(placeGeo(new THREE.BoxGeometry(2.15, 1.45, 0.12), wx, wy, d / 2 + 0.04));
+        const winGeo = placeGeo(new THREE.BoxGeometry(1.9, 1.2, 0.16), wx, wy, d / 2 + 0.06);
+        if ((f + Math.round(wx)) % 3 === 0) litParts.push(winGeo);
+        else glassParts.push(winGeo);
+      }
+      for (const side of [-1, 1]) {
+        for (const wz of [-2.0, 2.0]) {
+          trimParts.push(placeGeo(new THREE.BoxGeometry(0.12, 1.35, 1.85), side * (w / 2 + 0.04), wy, wz));
+          glassParts.push(placeGeo(new THREE.BoxGeometry(0.16, 1.1, 1.6), side * (w / 2 + 0.06), wy, wz));
+        }
       }
     }
 
@@ -2644,6 +2864,7 @@ export function createBuilding3D(variant: 'APARTMENT' | 'SHOP' | 'TOWER' | 'HOUS
 
     group.add(new THREE.Mesh(mergeParts(trimParts), materials.bldgDarkTrim));
     group.add(new THREE.Mesh(mergeParts(glassParts), materials.bldgReflectiveGlass));
+    if (litParts.length) group.add(new THREE.Mesh(mergeParts(litParts), materials.bldgWindowLit));
 
     // Recessed wooden/glass entrance door
     const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.35, 0.18), materials.bldgDoorWood);
@@ -2660,7 +2881,7 @@ export function createBuilding3D(variant: 'APARTMENT' | 'SHOP' | 'TOWER' | 'HOUS
     tank.position.set(-2.8, h + 1.0, -1.2);
     group.add(tank);
   } else if (variant === 'APARTMENT') {
-    const floors = 4 + Math.floor(Math.random() * 2);
+    const floors = 3 + Math.floor(Math.random() * 4);
     const h = floors * 3.4;
     const w = 12.2;
     const d = 9.5;
@@ -2726,7 +2947,7 @@ export function createBuilding3D(variant: 'APARTMENT' | 'SHOP' | 'TOWER' | 'HOUS
       group.add(tank);
     }
   } else if (variant === 'TOWER') {
-    const floors = 8 + Math.floor(Math.random() * 4);
+    const floors = 7 + Math.floor(Math.random() * 5);
     const h = floors * 3.6;
     const core = new THREE.Mesh(new THREE.BoxGeometry(13.4, h, 11.2), wallMat);
     core.position.y = h / 2;

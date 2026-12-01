@@ -7,6 +7,8 @@ const shopStyles = [
   { am: 'ዳቦ ቤት', en: 'DABO  •  BAKERY', paint: '#824231', trim: '#f2c978', goods: 'bread' },
   { am: 'ፍራፍሬ', en: 'FRESH FRUIT', paint: '#405f42', trim: '#e9a541', goods: 'fruit' },
   { am: 'ጨርቃ ጨርቅ', en: 'TEXTILES', paint: '#39516e', trim: '#e5c8a3', goods: 'cloth' },
+  { am: 'ቴሌ ሱቅ', en: 'TELE  •  KIOSK', paint: '#1e3a8a', trim: '#facc15', goods: 'coffee' },
+  { am: 'ጋዜጣ እና መጽሔት', en: 'NEWSSTAND', paint: '#7c2d12', trim: '#fde68a', goods: 'cloth' },
 ];
 
 function paintedSurface(canvas: HTMLCanvasElement) {
@@ -72,7 +74,7 @@ export function addStreetShops(group: THREE.Group, points: THREE.Vector3[], norm
   const end = stage === 3 ? points.length * 0.53 : points.length;
   for (let kind = 0; kind < fronts.length; kind++) {
     const sites: { index: number; side: number }[] = [];
-    const spacing = stage === 2 ? 23 : 12;
+    const spacing = stage === 2 ? 16 : 10;
     for (let row = 0; 5 + row * spacing < end; row++) {
       const index = 5 + row * spacing;
       const cluster = stage === 3 ? 3 : stage === 1 ? 2 : 1;
@@ -89,8 +91,9 @@ export function addStreetShops(group: THREE.Group, points: THREE.Vector3[], norm
     const at = new THREE.Object3D();
     sites.forEach(({ index, side }, i) => {
       const normal = normals[index];
-      segments[index].kioskX = side * 16.4;
-      at.position.copy(points[index]).addScaledVector(normal, side * 16.4);
+      const kioskDist = side < 0 ? -21.2 : 16.4;
+      segments[index].kioskX = kioskDist;
+      at.position.copy(points[index]).addScaledVector(normal, kioskDist);
       at.position.y += 1.75;
       at.rotation.set(0, Math.atan2(-side * normal.x, -side * normal.z), 0);
       at.updateMatrix();
