@@ -62,6 +62,7 @@ export interface MinimapData {
 export class UIManager {
   private floatingTexts: FloatingText[] = [];
   private toasts: ToastNotification[] = [];
+  private toastQueue: Omit<ToastNotification, 'id'>[] = [];
   private toastCounter: number = 0;
   public garageHitboxes: GarageButtonHitbox[] = [];
   public titleHitboxes: TitleHitbox[] = [];
@@ -81,17 +82,24 @@ export class UIManager {
   }
 
   public showToast(text: string, icon: string = '📢', color: string = '#facc15') {
-    this.toasts.unshift({
-      id: ++this.toastCounter,
+    const isDuplicate =
+      this.toasts.some(t => t.text === text) ||
+      this.toastQueue.some(t => t.text === text);
+    if (isDuplicate) return;
+
+    const item: Omit<ToastNotification, 'id'> = {
       text,
       icon,
       color,
       alpha: 1.0,
-      timer: 2.4,
-      maxTimer: 2.4
-    });
-    if (this.toasts.length > 3) {
-      this.toasts.pop();
+      timer: 2.2,
+      maxTimer: 2.2
+    };
+
+    if (this.toasts.length < 2) {
+      this.toasts.push({ id: ++this.toastCounter, ...item });
+    } else if (this.toastQueue.length < 8) {
+      this.toastQueue.push(item);
     }
   }
 
@@ -134,16 +142,20 @@ export class UIManager {
       }
     }
 
-    // Update structured toasts
+    // Update structured toasts (max 2 visible at once, auto-dismiss, dequeue next)
     for (let i = this.toasts.length - 1; i >= 0; i--) {
       const t = this.toasts[i];
       t.timer -= dt;
-      if (t.timer < 0.6) {
-        t.alpha = Math.max(0, t.timer / 0.6);
+      if (t.timer < 0.5) {
+        t.alpha = Math.max(0, t.timer / 0.5);
       }
       if (t.timer <= 0) {
         this.toasts.splice(i, 1);
       }
+    }
+    while (this.toasts.length < 2 && this.toastQueue.length > 0) {
+      const next = this.toastQueue.shift()!;
+      this.toasts.push({ id: ++this.toastCounter, ...next });
     }
   }
 
