@@ -1,7 +1,13 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { RouteStage } from './types';
 
 export type CameraMode = 'CHASE' | 'DRIVER' | 'HOOD' | 'TOP_DOWN';
+export type QualityLevel = 'LOW' | 'MEDIUM' | 'HIGH';
 
 export interface MirrorViewportRect {
   nx: number;
@@ -18,6 +24,12 @@ export class Renderer3D {
   private mirrorRenderTarget: THREE.WebGLRenderTarget;
   private mirrorQuadScene: THREE.Scene;
   private mirrorQuadCamera: THREE.OrthographicCamera;
+  private pmremGenerator: THREE.PMREMGenerator;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private composer: EffectComposer;
+  private ssaoPass: SSAOPass;
+  private bloomPass: UnrealBloomPass;
+  public postFxEnabled: boolean = true;
 
   public ambientLight: THREE.AmbientLight;
   public hemiLight: THREE.HemisphereLight;
@@ -55,19 +67,35 @@ export class Renderer3D {
   private impactFlash: THREE.PointLight | null = null;
   private impactCursor: number = 0;
 
+  // 3D Road Dust Trail & Braking Tire Marks (pooled for 60 FPS)
+  private dustGeometry: THREE.BufferGeometry | null = null;
+  private dustPositions: Float32Array | null = null;
+  private dustVelocities: Float32Array | null = null;
+  private dustLife: Float32Array | null = null;
+  private dustMaxLife: Float32Array | null = null;
+  private dustCursor: number = 0;
+
+  private tireMarkMesh: THREE.InstancedMesh | null = null;
+  private tireMarkCursor: number = 0;
+  private tireMarkAges: Float32Array = new Float32Array(160);
+  private tireMarkDummy: THREE.Object3D = new THREE.Object3D();
+  private lastTireMarkPos: THREE.Vector3 = new THREE.Vector3(0, -999, 0);
+  private lastMirrorRenderMs: number = 0;
+  private lastProfileLogMs: number = 0;
+
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new THREE.Scene();
 
-    // Perspective Camera: 60° FOV, proper initial position & aspect ratio
+    // Perspective Camera: 60° FOV, shorter 420m far plane hidden smoothly by fog
     const width = Math.max(canvas.width, 900);
     const height = Math.max(canvas.height, 600);
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 2000);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 420);
     this.camera.position.set(0, 4.5, -10);
     this.camera.lookAt(0, 1.2, 20);
 
-    // Real Rearview Mirror Camera (wide 4:1 aspect, crisp 25° vertical FOV ≈ 90° horizontal FOV)
-    this.mirrorCamera = new THREE.PerspectiveCamera(25, 212 / 46, 0.2, 700);
-    this.mirrorRenderTarget = new THREE.WebGLRenderTarget(512, 128, {
+    // Low-res Rearview Mirror Camera (256x64, throttled update rate)
+    this.mirrorCamera = new THREE.PerspectiveCamera(25, 212 / 46, 0.2, 260);
+    this.mirrorRenderTarget = new THREE.WebGLRenderTarget(256, 64, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter
     });
@@ -93,51 +121,108 @@ export class Renderer3D {
       powerPreference: 'high-performance'
     });
     this.renderer.setSize(width, height, false);
-    // Optimized pixel ratio capped at 1.25 to prevent GPU fillrate stalls on 2K/4K/Retina displays
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    // Cap pixel ratio at 1.5 max (Medium default uses 1.15)
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 0.72;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.pmremGenerator.compileEquirectangularShader();
+
+    // Post-Processing Pipeline (Half-res SSAO + Half-res Bloom; SSAO disabled by default in Medium)
+    const halfW = Math.max(1, Math.floor(width / 2));
+    const halfH = Math.max(1, Math.floor(height / 2));
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+
+    this.ssaoPass = new SSAOPass(this.scene, this.camera, halfW, halfH);
+    this.ssaoPass.kernelRadius = 10;
+    this.ssaoPass.minDistance = 0.004;
+    this.ssaoPass.maxDistance = 0.14;
+    this.ssaoPass.enabled = false;
+    this.composer.addPass(this.ssaoPass);
+
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.18, 0.35, 1.15);
+    this.composer.addPass(this.bloomPass);
+
+    this.composer.addPass(new OutputPass());
 
     // Atmospheric Lighting (Hemisphere bounce + Directional Sun + Ambient fill)
-    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.35);
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.28);
     this.scene.add(this.ambientLight);
 
-    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x265c3a, 0.8);
+    this.hemiLight = new THREE.HemisphereLight(0xa7c7e0, 0x4f4a3b, 0.55);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff7ed, 2.3);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.55);
     this.sunLight.position.set(55, 65, 35);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 1024;
     this.sunLight.shadow.mapSize.height = 1024;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.025;
-    this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 450;
-    this.sunLight.shadow.camera.left = -90;
-    this.sunLight.shadow.camera.right = 90;
-    this.sunLight.shadow.camera.top = 90;
-    this.sunLight.shadow.camera.bottom = -90;
+    this.sunLight.shadow.camera.near = 5;
+    this.sunLight.shadow.camera.far = 190;
+    this.sunLight.shadow.camera.left = -38;
+    this.sunLight.shadow.camera.right = 38;
+    this.sunLight.shadow.camera.top = 38;
+    this.sunLight.shadow.camera.bottom = -38;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Massive Highland Ground Terrain (Fallback backdrop below road elevation)
+    // Massive Highland Ground Terrain (512x512 tiled dry-earth, dirt/grass patches & gravel)
+    const groundCanvas = document.createElement('canvas');
+    groundCanvas.width = 512;
+    groundCanvas.height = 512;
+    const gctx = groundCanvas.getContext('2d')!;
+    gctx.fillStyle = '#827152'; // Dry-earth base
+    gctx.fillRect(0, 0, 512, 512);
+    // Multi-scale organic dirt, dry-clay & muted dry-grass patches
+    for (let i = 0; i < 110; i++) {
+      const px = (i * 157 + 29) % 512;
+      const py = (i * 263 + 71) % 512;
+      const r = 18 + (i % 38);
+      gctx.fillStyle =
+        i % 4 === 0 ? 'rgba(158, 134, 96, 0.30)' :
+        i % 4 === 1 ? 'rgba(102, 98, 60, 0.32)' :
+        i % 4 === 2 ? 'rgba(122, 95, 66, 0.28)' :
+        'rgba(92, 82, 58, 0.24)';
+      gctx.beginPath();
+      gctx.arc(px, py, r, 0, Math.PI * 2);
+      gctx.fill();
+    }
+    // Occasional gravel & dry-grass speckles
+    for (let i = 0; i < 4200; i++) {
+      const sz = i % 11 === 0 ? 3 : 2;
+      gctx.fillStyle =
+        i % 3 === 0 ? 'rgba(176, 158, 128, 0.30)' :
+        i % 3 === 1 ? 'rgba(78, 68, 50, 0.28)' :
+        'rgba(116, 108, 68, 0.24)';
+      gctx.fillRect((i * 103) % 512, (i * 197) % 512, sz, sz);
+    }
+    const groundTex = new THREE.CanvasTexture(groundCanvas);
+    groundTex.colorSpace = THREE.SRGBColorSpace;
+    groundTex.wrapS = THREE.RepeatWrapping;
+    groundTex.wrapT = THREE.RepeatWrapping;
+    groundTex.repeat.set(95, 95);
+
     const terrainGeo = new THREE.PlaneGeometry(3600, 3600, 12, 12);
     terrainGeo.rotateX(-Math.PI / 2);
     const terrainMat = new THREE.MeshStandardMaterial({
-      color: 0x265c3a, // Rich Ethiopian highland green / acacia savanna
-      roughness: 0.95,
-      metalness: 0.05
+      map: groundTex,
+      color: 0xffffff,
+      roughness: 0.96,
+      metalness: 0.02
     });
     this.terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
     this.terrainMesh.position.y = -1.2;
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
 
-    // Gradient Sky Dome for natural horizon blending
-    const skyGeo = new THREE.SphereGeometry(1500, 24, 16);
+    // Gradient Sky Dome scaled inside 420m camera far plane
+    const skyGeo = new THREE.SphereGeometry(360, 24, 16);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -197,18 +282,18 @@ export class Renderer3D {
     this.scene.add(this.skyDome);
     this.updateSkyDomeColors(0x1d4ed8, 0x93c5fd, 0xdbeafe);
 
-    // Distant Entoto Mountain Ridge Ring around Horizon
+    // Distant Entoto Mountain Ridge Ring around Horizon (inside 420m far plane)
     const mtnSegs = 64;
-    const mtnGeo = new THREE.CylinderGeometry(1150, 1200, 140, mtnSegs, 1, true);
+    const mtnGeo = new THREE.CylinderGeometry(320, 340, 46, mtnSegs, 1, true);
     const mtnPos = mtnGeo.attributes.position;
     for (let i = 0; i < mtnPos.count; i++) {
       const y = mtnPos.getY(i);
       if (y > 0) {
         const angle = Math.atan2(mtnPos.getZ(i), mtnPos.getX(i));
-        const ridge = Math.sin(angle * 7) * 32 + Math.cos(angle * 13) * 20 + Math.sin(angle * 23) * 10;
-        mtnPos.setY(i, 45 + Math.max(-25, ridge));
+        const ridge = Math.sin(angle * 7) * 10 + Math.cos(angle * 13) * 6 + Math.sin(angle * 23) * 3;
+        mtnPos.setY(i, 15 + Math.max(-8, ridge));
       } else {
-        mtnPos.setY(i, -40);
+        mtnPos.setY(i, -14);
       }
     }
     mtnGeo.computeVertexNormals();
@@ -221,7 +306,7 @@ export class Renderer3D {
     this.scene.add(this.mountainRing);
 
     // Glowing Sun / Moon Disc
-    const discGeo = new THREE.CircleGeometry(42, 24);
+    const discGeo = new THREE.CircleGeometry(13, 24);
     const discMat = new THREE.MeshBasicMaterial({
       color: 0xfef08a,
       fog: false,
@@ -236,6 +321,127 @@ export class Renderer3D {
     this.cockpitWheel = new THREE.Group();
     this.cockpitHoodMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.45 });
     this.initCockpit();
+    this.initRoadDustAndTireMarks();
+  }
+
+  private initRoadDustAndTireMarks() {
+    // 1. Pooled 3D Dust Particles (1 draw call)
+    const dustCount = 96;
+    this.dustPositions = new Float32Array(dustCount * 3);
+    this.dustVelocities = new Float32Array(dustCount * 3);
+    this.dustLife = new Float32Array(dustCount);
+    this.dustMaxLife = new Float32Array(dustCount);
+    for (let i = 0; i < dustCount; i++) {
+      this.dustPositions[i * 3 + 1] = -9999;
+      this.dustLife[i] = 1;
+      this.dustMaxLife[i] = 1;
+    }
+
+    const puffCanvas = document.createElement('canvas');
+    puffCanvas.width = 64;
+    puffCanvas.height = 64;
+    const pctx = puffCanvas.getContext('2d')!;
+    const grad = pctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(208, 188, 156, 0.85)');
+    grad.addColorStop(0.5, 'rgba(186, 164, 132, 0.40)');
+    grad.addColorStop(1, 'rgba(186, 164, 132, 0)');
+    pctx.fillStyle = grad;
+    pctx.fillRect(0, 0, 64, 64);
+    const puffTex = new THREE.CanvasTexture(puffCanvas);
+    puffTex.colorSpace = THREE.SRGBColorSpace;
+
+    this.dustGeometry = new THREE.BufferGeometry();
+    this.dustGeometry.setAttribute('position', new THREE.BufferAttribute(this.dustPositions, 3));
+    const dustMat = new THREE.PointsMaterial({
+      map: puffTex,
+      size: 0.95,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false
+    });
+    const dustPoints = new THREE.Points(this.dustGeometry, dustMat);
+    dustPoints.frustumCulled = false;
+    this.scene.add(dustPoints);
+
+    // 2. Pooled Faint Braking & Drift Tire Marks (1 draw call InstancedMesh ring buffer that fades out)
+    const markCount = 160;
+    const markGeo = new THREE.PlaneGeometry(0.24, 1.3);
+    markGeo.rotateX(-Math.PI / 2);
+    const markMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1
+    });
+    this.tireMarkMesh = new THREE.InstancedMesh(markGeo, markMat, markCount);
+    this.tireMarkMesh.frustumCulled = false;
+    const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+    const baseCol = new THREE.Color(0x18181b);
+    for (let i = 0; i < markCount; i++) {
+      this.tireMarkMesh.setMatrixAt(i, zeroMat);
+      this.tireMarkMesh.setColorAt(i, baseCol);
+      this.tireMarkAges[i] = 99;
+    }
+    this.tireMarkMesh.instanceMatrix.needsUpdate = true;
+    if (this.tireMarkMesh.instanceColor) this.tireMarkMesh.instanceColor.needsUpdate = true;
+    this.scene.add(this.tireMarkMesh);
+  }
+
+  public emitRoadDust(worldPos: THREE.Vector3, forward: THREE.Vector3, speedRatio: number, isOffRoad: boolean = false) {
+    if (!this.dustPositions || !this.dustVelocities || !this.dustLife || !this.dustMaxLife) return;
+    const poolCount = this.dustLife.length;
+    const rightX = -forward.z;
+    const rightZ = forward.x;
+    const spawnCount = isOffRoad ? (speedRatio > 0.55 ? 3 : 2) : (speedRatio > 0.78 ? 2 : 1);
+
+    for (let s = 0; s < spawnCount; s++) {
+      const idx = this.dustCursor % poolCount;
+      this.dustCursor++;
+      const side = (idx % 2 === 0 ? -1 : 1) * (0.72 + Math.random() * (isOffRoad ? 0.45 : 0.25));
+      this.dustPositions[idx * 3] = worldPos.x - forward.x * 2.2 + rightX * side;
+      this.dustPositions[idx * 3 + 1] = worldPos.y + 0.14 + Math.random() * (isOffRoad ? 0.22 : 0.10);
+      this.dustPositions[idx * 3 + 2] = worldPos.z - forward.z * 2.2 + rightZ * side;
+
+      const spread = isOffRoad ? 2.4 : 1.1;
+      this.dustVelocities[idx * 3] = -forward.x * (isOffRoad ? 2.4 : 1.5) + (Math.random() - 0.5) * spread;
+      this.dustVelocities[idx * 3 + 1] = (isOffRoad ? 1.15 : 0.55) + Math.random() * (isOffRoad ? 1.05 : 0.55);
+      this.dustVelocities[idx * 3 + 2] = -forward.z * (isOffRoad ? 2.4 : 1.5) + (Math.random() - 0.5) * spread;
+
+      this.dustLife[idx] = 0;
+      this.dustMaxLife[idx] = (isOffRoad ? 0.58 : 0.36) + Math.random() * 0.24;
+    }
+  }
+
+  public emitTireMark(worldPos: THREE.Vector3, forward: THREE.Vector3) {
+    if (!this.tireMarkMesh) return;
+    if (this.lastTireMarkPos.distanceToSquared(worldPos) < 0.72) return;
+    this.lastTireMarkPos.copy(worldPos);
+
+    const rightX = -forward.z;
+    const rightZ = forward.x;
+    const yaw = Math.atan2(forward.x, forward.z);
+    const poolCount = this.tireMarkMesh.count;
+
+    const baseCol = new THREE.Color(0x18181b);
+    for (const side of [-0.94, 0.94]) {
+      const idx = this.tireMarkCursor % poolCount;
+      this.tireMarkCursor++;
+      this.tireMarkAges[idx] = 0;
+      this.tireMarkDummy.position.set(
+        worldPos.x - forward.x * 1.45 + rightX * side,
+        worldPos.y + 0.025,
+        worldPos.z - forward.z * 1.45 + rightZ * side
+      );
+      this.tireMarkDummy.rotation.set(0, yaw, 0);
+      this.tireMarkDummy.scale.set(1, 1, 1);
+      this.tireMarkDummy.updateMatrix();
+      this.tireMarkMesh.setMatrixAt(idx, this.tireMarkDummy.matrix);
+      this.tireMarkMesh.setColorAt(idx, baseCol);
+    }
+    this.tireMarkMesh.instanceMatrix.needsUpdate = true;
+    if (this.tireMarkMesh.instanceColor) this.tireMarkMesh.instanceColor.needsUpdate = true;
   }
 
   private initCockpit() {
@@ -425,20 +631,65 @@ export class Renderer3D {
   }
 
   public isPerformanceMode: boolean = false;
+  public qualityLevel: QualityLevel = 'MEDIUM';
 
-  public togglePerformanceMode(): boolean {
-    this.isPerformanceMode = !this.isPerformanceMode;
-    if (this.isPerformanceMode) {
+  public setPostProcessing(bloom: boolean, ssao: boolean) {
+    this.bloomPass.enabled = bloom;
+    this.ssaoPass.enabled = ssao;
+    this.postFxEnabled = bloom || ssao;
+  }
+
+  public setQuality(level: QualityLevel) {
+    this.qualityLevel = level;
+    const dpr = window.devicePixelRatio || 1;
+    if (level === 'LOW') {
+      this.isPerformanceMode = true;
       this.renderer.shadowMap.enabled = false;
       this.sunLight.castShadow = false;
-      this.renderer.setPixelRatio(1.0);
-      this.ambientLight.intensity = 1.05;
-    } else {
+      this.renderer.setPixelRatio(Math.min(dpr, 0.85));
+      this.ambientLight.intensity = 1.0;
+      this.setPostProcessing(false, false);
+    } else if (level === 'MEDIUM') {
+      this.isPerformanceMode = false;
       this.renderer.shadowMap.enabled = true;
       this.sunLight.castShadow = true;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-      this.ambientLight.intensity = 0.85;
+      if (this.sunLight.shadow.mapSize.width !== 1024) {
+        this.sunLight.shadow.mapSize.set(1024, 1024);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
+      this.renderer.setPixelRatio(Math.min(dpr, 1.15));
+      this.ambientLight.intensity = 0.30;
+      this.setPostProcessing(true, false);
+    } else {
+      this.isPerformanceMode = false;
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      if (this.sunLight.shadow.mapSize.width !== 2048) {
+        this.sunLight.shadow.mapSize.set(2048, 2048);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
+      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
+      this.ambientLight.intensity = 0.30;
+      this.setPostProcessing(true, true);
     }
+    const size = new THREE.Vector2();
+    this.renderer.getSize(size);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(size.x, size.y);
+  }
+
+  public cycleQuality(): QualityLevel {
+    const next: QualityLevel =
+      this.qualityLevel === 'MEDIUM' ? 'HIGH' :
+      this.qualityLevel === 'HIGH' ? 'LOW' : 'MEDIUM';
+    this.setQuality(next);
+    return next;
+  }
+
+  public togglePerformanceMode(): boolean {
+    this.setQuality(this.qualityLevel === 'LOW' ? 'MEDIUM' : 'LOW');
     return this.isPerformanceMode;
   }
 
@@ -447,6 +698,11 @@ export class Renderer3D {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
+    this.composer.setSize(width, height);
+    const halfW = Math.max(1, Math.floor(width / 2));
+    const halfH = Math.max(1, Math.floor(height / 2));
+    this.ssaoPass.setSize(halfW, halfH);
+    this.bloomPass.setSize(halfW, halfH);
   }
 
   public cycleCamera(): CameraMode {
@@ -489,32 +745,34 @@ export class Renderer3D {
     const reflection = new THREE.CanvasTexture(probe);
     reflection.colorSpace = THREE.SRGBColorSpace;
     reflection.mapping = THREE.EquirectangularReflectionMapping;
-    this.scene.environment?.dispose();
-    this.scene.environment = reflection;
-    this.scene.environmentIntensity = stage.skyTheme === 'night' ? 0.5 : 0.8;
+    this.envRT?.dispose();
+    this.envRT = this.pmremGenerator.fromEquirectangular(reflection);
+    reflection.dispose();
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = stage.skyTheme === 'night' ? 0.45 : 0.68;
 
     const sky = (this.skyDome.material as THREE.ShaderMaterial).uniforms;
     sky.night.value = stage.skyTheme === 'night' ? 1 : 0;
     sky.cloudCover.value = stage.weather === 'rain' ? 0.39 : 0.52;
     sky.cloudLight.value.setHex(stage.skyTheme === 'night' ? 0x455377 :
-      stage.skyTheme === 'sunset' ? 0xffc39c : 0xfff7e7);
+      stage.skyTheme === 'sunset' ? 0xffc39c : 0xfaecd8);
     if (stage.skyTheme === 'day') {
-      this.scene.background = new THREE.Color(0xcce4f7);
-      this.scene.fog = new THREE.FogExp2(0xdce9f4, 0.00105);
-      this.updateSkyDomeColors(0x1d6fa5, 0x6ba8d8, 0xd8eaf7);
-      this.ambientLight.color.setHex(0xfff8ec);
-      this.ambientLight.intensity = 0.48;
-      this.hemiLight.color.setHex(0xdbeafe);
-      this.hemiLight.groundColor.setHex(0x4a4637);
-      this.hemiLight.intensity = 0.75;
-      this.sunLight.color.setHex(0xfff5dc);
-      this.sunLight.intensity = 2.55;
-      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x2f633e);
+      this.scene.background = new THREE.Color(0xd9e3eb);
+      this.scene.fog = new THREE.FogExp2(0xe6dccb, 0.0052);
+      this.updateSkyDomeColors(0x3a6e94, 0x8bb0ca, 0xe6dccb);
+      this.ambientLight.color.setHex(0xfff5e4);
+      this.ambientLight.intensity = 0.30;
+      this.hemiLight.color.setHex(0xc9dfef);
+      this.hemiLight.groundColor.setHex(0x5e5646);
+      this.hemiLight.intensity = 0.58;
+      this.sunLight.color.setHex(0xfff0d4);
+      this.sunLight.intensity = 1.65;
+      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0xffffff);
       (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x425e52);
       (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xfef9c3);
     } else if (stage.skyTheme === 'sunset') {
-      this.scene.background = new THREE.Color(0xf97316);
-      this.scene.fog = new THREE.FogExp2(0xfb923c, 0.0023);
+      this.scene.background = new THREE.Color(0xfdba74);
+      this.scene.fog = new THREE.FogExp2(0xfdba74, 0.0054);
       this.updateSkyDomeColors(0x3b0764, 0xc2410c, 0xfdba74);
       this.ambientLight.color.setHex(0xfed7aa);
       this.ambientLight.intensity = 0.35;
@@ -523,13 +781,13 @@ export class Renderer3D {
       this.hemiLight.intensity = 0.75;
       this.sunLight.color.setHex(0xfb923c);
       this.sunLight.intensity = 1.9;
-      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x3b2f1e);
+      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0xd4a373);
       (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x7c2d12);
       (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xfb923c);
     } else {
       // Entoto Mountain Night
-      this.scene.background = new THREE.Color(0x090d16);
-      this.scene.fog = new THREE.FogExp2(0x090d16, 0.0032);
+      this.scene.background = new THREE.Color(0x1e293b);
+      this.scene.fog = new THREE.FogExp2(0x1e293b, 0.0058);
       this.updateSkyDomeColors(0x020617, 0x0f172a, 0x1e293b);
       this.ambientLight.color.setHex(0x1e293b);
       this.ambientLight.intensity = 0.25;
@@ -538,7 +796,7 @@ export class Renderer3D {
       this.hemiLight.intensity = 0.45;
       this.sunLight.color.setHex(0x38bdf8);
       this.sunLight.intensity = 0.65;
-      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x061e14);
+      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x282c24);
       (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x0f172a);
       (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xe2e8f0);
     }
@@ -589,12 +847,12 @@ export class Renderer3D {
     // 1. Keep Terrain, Sky Dome, Mountains, Sun Disc & Sun Light Centered Around Player
     this.terrainMesh.position.set(playerPos.x, -0.02, playerPos.z);
     this.skyDome.position.copy(playerPos);
-    this.mountainRing.position.set(playerPos.x, -4, playerPos.z);
-    this.celestialDisc.position.set(playerPos.x + 280, playerPos.y + 320, playerPos.z + 950);
+    this.mountainRing.position.set(playerPos.x, -2, playerPos.z);
+    this.celestialDisc.position.set(playerPos.x + 85, playerPos.y + 95, playerPos.z + 285);
     this.celestialDisc.lookAt(this.camera.position);
 
-    const shadowCenter = playerPos.clone().addScaledVector(tangent, 25);
-    this.sunLight.position.set(shadowCenter.x + 55, shadowCenter.y + 65, shadowCenter.z + 35);
+    const shadowCenter = playerPos.clone().addScaledVector(tangent, 12);
+    this.sunLight.position.set(shadowCenter.x + 42, shadowCenter.y + 58, shadowCenter.z + 26);
     this.sunLight.target.position.copy(shadowCenter);
     this.sunLight.target.updateMatrixWorld();
 
@@ -726,6 +984,52 @@ export class Renderer3D {
         this.impactGeometry.attributes.color.needsUpdate = true;
       }
     }
+
+    // 7. Update 3D Road Dust Particles
+    if (this.dustGeometry && this.dustPositions && this.dustVelocities && this.dustLife && this.dustMaxLife) {
+      let dustDirty = false;
+      for (let i = 0; i < this.dustLife.length; i++) {
+        if (this.dustLife[i] < this.dustMaxLife[i]) {
+          dustDirty = true;
+          this.dustLife[i] += dt;
+          if (this.dustLife[i] >= this.dustMaxLife[i]) {
+            this.dustPositions[i * 3 + 1] = -9999;
+            continue;
+          }
+          this.dustPositions[i * 3] += this.dustVelocities[i * 3] * dt;
+          this.dustPositions[i * 3 + 1] += this.dustVelocities[i * 3 + 1] * dt;
+          this.dustPositions[i * 3 + 2] += this.dustVelocities[i * 3 + 2] * dt;
+        }
+      }
+      if (dustDirty) {
+        this.dustGeometry.attributes.position.needsUpdate = true;
+      }
+    }
+
+    // 8. Fade out faint tire & drift marks over 4.5 seconds
+    if (this.tireMarkMesh) {
+      let colorDirty = false;
+      let matrixDirty = false;
+      const darkCol = new THREE.Color(0x18181b);
+      const roadCol = new THREE.Color(0x60605c);
+      const tmpCol = new THREE.Color();
+      const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (let i = 0; i < this.tireMarkAges.length; i++) {
+        if (this.tireMarkAges[i] < 4.5) {
+          this.tireMarkAges[i] += dt;
+          const t = Math.min(1, this.tireMarkAges[i] / 4.5);
+          tmpCol.copy(darkCol).lerp(roadCol, t);
+          this.tireMarkMesh.setColorAt(i, tmpCol);
+          colorDirty = true;
+          if (t >= 1) {
+            this.tireMarkMesh.setMatrixAt(i, zeroMat);
+            matrixDirty = true;
+          }
+        }
+      }
+      if (colorDirty && this.tireMarkMesh.instanceColor) this.tireMarkMesh.instanceColor.needsUpdate = true;
+      if (matrixDirty) this.tireMarkMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public triggerLightning() {
@@ -742,7 +1046,17 @@ export class Renderer3D {
     const size = new THREE.Vector2();
     this.renderer.getSize(size);
     this.renderer.setViewport(0, 0, size.x, size.y);
-    this.renderer.render(this.scene, this.camera);
+    if (!this.isPerformanceMode && this.postFxEnabled) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastProfileLogMs >= 3000) {
+      this.lastProfileLogMs = nowMs;
+      this.logRenderProfile();
+    }
 
     if (mirrorRect && mirrorRect.nw > 0 && mirrorRect.nh > 0) {
       const targetAspect = (mirrorRect.nw * size.x) / Math.max(1, mirrorRect.nh * size.y);
@@ -751,14 +1065,17 @@ export class Renderer3D {
         this.mirrorCamera.updateProjectionMatrix();
       }
 
-      // Render rear-facing 3D view into offscreen target (hide cockpit interior so it doesn't block mirror)
-      const prevCockpitVisible = this.cockpitGroup.visible;
-      this.cockpitGroup.visible = false;
-      this.renderer.setRenderTarget(this.mirrorRenderTarget);
-      this.renderer.clear();
-      this.renderer.render(this.scene, this.mirrorCamera);
-      this.renderer.setRenderTarget(null);
-      this.cockpitGroup.visible = prevCockpitVisible;
+      // Render rear-facing 3D view into low-res offscreen target at ~18 FPS (55ms interval)
+      if (nowMs - this.lastMirrorRenderMs >= 55) {
+        this.lastMirrorRenderMs = nowMs;
+        const prevCockpitVisible = this.cockpitGroup.visible;
+        this.cockpitGroup.visible = false;
+        this.renderer.setRenderTarget(this.mirrorRenderTarget);
+        this.renderer.clear();
+        this.renderer.render(this.scene, this.mirrorCamera);
+        this.renderer.setRenderTarget(null);
+        this.cockpitGroup.visible = prevCockpitVisible;
+      }
 
       // Composite horizontally flipped mirror texture into the mirror glass viewport
       const vx = mirrorRect.nx * size.x;
@@ -776,5 +1093,43 @@ export class Renderer3D {
       this.renderer.setViewport(0, 0, size.x, size.y);
       this.renderer.autoClear = prevAutoClear;
     }
+  }
+
+  private logRenderProfile() {
+    const { calls, triangles } = this.renderer.info.render;
+    const contributors: { label: string; tris: number }[] = [];
+    this.scene.traverseVisible(obj => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      const geo = m.geometry;
+      const baseTris = geo.index ? geo.index.count / 3 : (geo.attributes.position?.count ?? 0) / 3;
+      const count = (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 1;
+      const tris = Math.round(baseTris * count);
+      if (tris > 0) {
+        const label = m.name || m.parent?.name || ((m as THREE.InstancedMesh).isInstancedMesh ? `InstancedMesh(${count})` : 'Mesh');
+        contributors.push({ label, tris });
+      }
+    });
+    contributors.sort((a, b) => b.tris - a.tris);
+    const top5 = contributors.slice(0, 5);
+    (window as unknown as Record<string, unknown>).__ethioPerf = { quality: this.qualityLevel, calls, triangles, top5 };
+    console.info(`[Perf] quality=${this.qualityLevel} calls=${calls} triangles=${triangles} top=`, top5);
+  }
+
+  public dispose() {
+    this.envRT?.dispose();
+    this.mirrorRenderTarget.dispose();
+    this.ssaoPass.dispose();
+    this.bloomPass.dispose();
+    this.composer.dispose();
+    this.pmremGenerator.dispose();
+    this.terrainMesh.geometry.dispose();
+    this.skyDome.geometry.dispose();
+    this.mountainRing.geometry.dispose();
+    this.celestialDisc.geometry.dispose();
+    this.rainGeometry?.dispose();
+    this.impactGeometry?.dispose();
+    this.dustGeometry?.dispose();
+    this.tireMarkMesh?.geometry.dispose();
   }
 }
