@@ -23,6 +23,7 @@ export class Renderer3D {
   public hemiLight: THREE.HemisphereLight;
   public sunLight: THREE.DirectionalLight;
   public terrainMesh: THREE.Mesh;
+  private terrainTexture: THREE.CanvasTexture;
   public skyDome: THREE.Mesh;
   public mountainRing: THREE.Mesh;
   public celestialDisc: THREE.Mesh;
@@ -107,12 +108,12 @@ export class Renderer3D {
     this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x265c3a, 0.8);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff7ed, 2.3);
+    this.sunLight = new THREE.DirectionalLight(0xfff0d6, 2.7);
     this.sunLight.position.set(55, 65, 35);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
-    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.mapSize.width = 2048;
+    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.bias = -0.0003;
     this.sunLight.shadow.normalBias = 0.025;
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 450;
@@ -123,16 +124,36 @@ export class Renderer3D {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Massive Highland Ground Terrain (Fallback backdrop below road elevation)
+    // Massive Highland Ground Terrain with procedural world-locked savanna/grass texture
+    const tCanvas = document.createElement('canvas');
+    tCanvas.width = 512;
+    tCanvas.height = 512;
+    const tCtx = tCanvas.getContext('2d')!;
+    tCtx.fillStyle = '#ffffff';
+    tCtx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 4500; i++) {
+      const gx = Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1) * 512;
+      const gy = Math.abs((Math.sin(i * 78.233) * 43758.5453) % 1) * 512;
+      const r = 1.5 + (i % 5);
+      tCtx.fillStyle = i % 3 === 0 ? 'rgba(0,0,0,0.09)' : i % 3 === 1 ? 'rgba(255,245,200,0.08)' : 'rgba(20,55,25,0.07)';
+      tCtx.fillRect(gx, gy, r, r * 1.4);
+    }
+    this.terrainTexture = new THREE.CanvasTexture(tCanvas);
+    this.terrainTexture.wrapS = THREE.RepeatWrapping;
+    this.terrainTexture.wrapT = THREE.RepeatWrapping;
+    this.terrainTexture.repeat.set(90, 90);
+    this.terrainTexture.colorSpace = THREE.SRGBColorSpace;
+
     const terrainGeo = new THREE.PlaneGeometry(3600, 3600, 12, 12);
     terrainGeo.rotateX(-Math.PI / 2);
     const terrainMat = new THREE.MeshStandardMaterial({
-      color: 0x265c3a, // Rich Ethiopian highland green / acacia savanna
-      roughness: 0.95,
-      metalness: 0.05
+      color: 0x356942,
+      map: this.terrainTexture,
+      roughness: 0.94,
+      metalness: 0.04
     });
     this.terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
-    this.terrainMesh.position.y = -1.2;
+    this.terrainMesh.position.y = -0.02;
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
 
@@ -499,46 +520,49 @@ export class Renderer3D {
     sky.cloudLight.value.setHex(stage.skyTheme === 'night' ? 0x455377 :
       stage.skyTheme === 'sunset' ? 0xffc39c : 0xfff7e7);
     if (stage.skyTheme === 'day') {
-      this.scene.background = new THREE.Color(0xcce4f7);
-      this.scene.fog = new THREE.FogExp2(0xdce9f4, 0.00105);
-      this.updateSkyDomeColors(0x1d6fa5, 0x6ba8d8, 0xd8eaf7);
-      this.ambientLight.color.setHex(0xfff8ec);
-      this.ambientLight.intensity = 0.48;
-      this.hemiLight.color.setHex(0xdbeafe);
-      this.hemiLight.groundColor.setHex(0x4a4637);
-      this.hemiLight.intensity = 0.75;
-      this.sunLight.color.setHex(0xfff5dc);
-      this.sunLight.intensity = 2.55;
-      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x2f633e);
-      (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x425e52);
-      (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xfef9c3);
+      this.renderer.toneMappingExposure = 1.22;
+      this.scene.background = new THREE.Color(0xf0dfc4);
+      this.scene.fog = new THREE.FogExp2(0xead9be, 0.00095);
+      this.updateSkyDomeColors(0x1b5e96, 0x76b0d8, 0xf2e2c6);
+      this.ambientLight.color.setHex(0xfff5e4);
+      this.ambientLight.intensity = 0.52;
+      this.hemiLight.color.setHex(0xffe8c2);
+      this.hemiLight.groundColor.setHex(0x4a4332);
+      this.hemiLight.intensity = 0.8;
+      this.sunLight.color.setHex(0xffedd5);
+      this.sunLight.intensity = 2.75;
+      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x3a6e43);
+      (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x526458);
+      (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xfef3c7);
     } else if (stage.skyTheme === 'sunset') {
+      this.renderer.toneMappingExposure = 1.18;
       this.scene.background = new THREE.Color(0xf97316);
-      this.scene.fog = new THREE.FogExp2(0xfb923c, 0.0023);
+      this.scene.fog = new THREE.FogExp2(0xfb923c, 0.0021);
       this.updateSkyDomeColors(0x3b0764, 0xc2410c, 0xfdba74);
       this.ambientLight.color.setHex(0xfed7aa);
-      this.ambientLight.intensity = 0.35;
+      this.ambientLight.intensity = 0.4;
       this.hemiLight.color.setHex(0xfdba74);
       this.hemiLight.groundColor.setHex(0x3b2f1e);
-      this.hemiLight.intensity = 0.75;
-      this.sunLight.color.setHex(0xfb923c);
-      this.sunLight.intensity = 1.9;
-      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x3b2f1e);
+      this.hemiLight.intensity = 0.8;
+      this.sunLight.color.setHex(0xff9e44);
+      this.sunLight.intensity = 2.25;
+      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x473620);
       (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x7c2d12);
       (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xfb923c);
     } else {
       // Entoto Mountain Night
+      this.renderer.toneMappingExposure = 1.12;
       this.scene.background = new THREE.Color(0x090d16);
-      this.scene.fog = new THREE.FogExp2(0x090d16, 0.0032);
+      this.scene.fog = new THREE.FogExp2(0x090d16, 0.003);
       this.updateSkyDomeColors(0x020617, 0x0f172a, 0x1e293b);
       this.ambientLight.color.setHex(0x1e293b);
-      this.ambientLight.intensity = 0.25;
+      this.ambientLight.intensity = 0.28;
       this.hemiLight.color.setHex(0x38bdf8);
       this.hemiLight.groundColor.setHex(0x061e14);
-      this.hemiLight.intensity = 0.45;
-      this.sunLight.color.setHex(0x38bdf8);
-      this.sunLight.intensity = 0.65;
-      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x061e14);
+      this.hemiLight.intensity = 0.5;
+      this.sunLight.color.setHex(0x60a5fa);
+      this.sunLight.intensity = 0.72;
+      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x092418);
       (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x0f172a);
       (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xe2e8f0);
     }
@@ -588,6 +612,7 @@ export class Renderer3D {
   ) {
     // 1. Keep Terrain, Sky Dome, Mountains, Sun Disc & Sun Light Centered Around Player
     this.terrainMesh.position.set(playerPos.x, -0.02, playerPos.z);
+    this.terrainTexture.offset.set(playerPos.x / 40, -playerPos.z / 40);
     this.skyDome.position.copy(playerPos);
     this.mountainRing.position.set(playerPos.x, -4, playerPos.z);
     this.celestialDisc.position.set(playerPos.x + 280, playerPos.y + 320, playerPos.z + 950);
