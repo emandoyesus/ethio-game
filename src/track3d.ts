@@ -3,6 +3,7 @@ import {
   createMinibus3D,
   createLada3D,
   createBajaj3D,
+  createYellowTaxi3D,
   createIsuzu3D,
   createPolice3D,
   createEV3D,
@@ -17,6 +18,11 @@ import {
   createAcaciaTree3D,
   createEucalyptusTree3D,
   createPalmTree3D,
+  createShrub3D,
+  createLitterBin3D,
+  createRock3D,
+  createFence3D,
+  createSmallHouse3D,
   createStreetLamp3D,
   createBillboard3D,
   createBuilding3D,
@@ -56,6 +62,20 @@ export class Track3D {
   private sidewalkWalkers: { mesh: THREE.Object3D; trackZ: number; side: number; dir: number; speed: number; lat: number }[] = [];
   private policeLights: { red: THREE.PointLight; blue: THREE.PointLight }[] = [];
 
+  // City Chunk Streaming & Object Pooling (create ahead, recycle behind, spread over frames)
+  private readonly CHUNK_SIZE = 10;
+  private loadedChunks: Set<number> = new Set();
+  private pendingChunks: number[] = [];
+  private meshPool: Map<string, THREE.Object3D[]> = new Map();
+
+  // Ring-buffered InstancedMesh pools for chunk-streamed off-road scatter
+  private offroadRing: {
+    meshes: THREE.InstancedMesh[];
+    childMats: THREE.Matrix4[];
+    cursor: number;
+    capacity: number;
+  }[] = [];
+
   constructor(scene: THREE.Scene) {
     this.group = new THREE.Group();
     this.roadGroup = new THREE.Group();
@@ -80,6 +100,10 @@ export class Track3D {
     this.lrtTrains = [];
     this.bikeCyclists = [];
     this.sidewalkWalkers = [];
+    this.loadedChunks.clear();
+    this.pendingChunks = [];
+    this.meshPool.clear();
+    this.offroadRing = [];
 
     this.spinePoints = [];
     this.spineNormals = [];
@@ -274,16 +298,16 @@ export class Track3D {
       roadUVs.push(0, i * 0.2);
       roadUVs.push(1, i * 0.2);
 
-      // Volcanic Red Shoulder Vertices (4 vertices per cross-section)
+      // Raised Sidewalk & Striped Curb Vertices (4 vertices per cross-section)
       const leftShoulderOut = p.clone().addScaledVector(normal, -(roadHalfWidth + shoulderWidth));
       const rightShoulderOut = p.clone().addScaledVector(normal, roadHalfWidth + shoulderWidth);
 
-      leftShoulderOut.y += 0.02;
-      rightShoulderOut.y += 0.02;
+      leftShoulderOut.y += 0.04;
+      rightShoulderOut.y += 0.04;
 
       shoulderVerts.push(leftShoulderOut.x, leftShoulderOut.y, leftShoulderOut.z);
-      shoulderVerts.push(leftRoad.x, leftRoad.y - 0.01, leftRoad.z);
-      shoulderVerts.push(rightRoad.x, rightRoad.y - 0.01, rightRoad.z);
+      shoulderVerts.push(leftRoad.x, leftRoad.y + 0.09, leftRoad.z);
+      shoulderVerts.push(rightRoad.x, rightRoad.y + 0.09, rightRoad.z);
       shoulderVerts.push(rightShoulderOut.x, rightShoulderOut.y, rightShoulderOut.z);
       shoulderUVs.push(0, i * 0.5, 1, i * 0.5, 1, i * 0.5, 0, i * 0.5);
 
@@ -417,10 +441,20 @@ export class Track3D {
             ctx.fillRect(wheel - 7, 0, 14, 256);
           }
         }
-        // Crisp white outer road edge lines
+        // Crisp white outer road edge lines + subtle dusty gravel shoulder blend
         ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
-        ctx.fillRect(4, 0, 2, 256);
-        ctx.fillRect(250, 0, 2, 256);
+        ctx.fillRect(6, 0, 2, 256);
+        ctx.fillRect(248, 0, 2, 256);
+        const edgeL = ctx.createLinearGradient(0, 0, 12, 0);
+        edgeL.addColorStop(0, 'rgba(130, 113, 84, 0.55)');
+        edgeL.addColorStop(1, 'rgba(130, 113, 84, 0)');
+        ctx.fillStyle = edgeL;
+        ctx.fillRect(0, 0, 12, 256);
+        const edgeR = ctx.createLinearGradient(244, 0, 256, 0);
+        edgeR.addColorStop(0, 'rgba(130, 113, 84, 0)');
+        edgeR.addColorStop(1, 'rgba(130, 113, 84, 0.55)');
+        ctx.fillStyle = edgeR;
+        ctx.fillRect(244, 0, 12, 256);
       }
 
       for (let k = 0; k < 1800; k++) {
@@ -441,78 +475,68 @@ export class Track3D {
       'rgba(0,0,0,0.14)',
       true
     );
-    // Addis Ababa Corridor Development Sidewalk: Interlocking Pavers + Protected Green Bike Lane + Black/White Curb
+    // Gravel & Dirt Roadside Shoulders + Black/White Striped Curb (no blue-gray strip)
     const makeSidewalkTex = () => {
       const c = document.createElement('canvas');
       c.width = 256;
       c.height = 256;
       const ctx = c.getContext('2d')!;
-      ctx.fillStyle = stage.skyTheme === 'night' ? '#334155' : '#8b6f5c';
+      ctx.fillStyle = stage.skyTheme === 'night' ? '#2c2720' : '#8a7859';
       ctx.fillRect(0, 0, 256, 256);
 
-      // Terracotta & grey interlocking block pavers for pedestrian walkway (x = 0..160)
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
-      ctx.lineWidth = 1.5;
-      for (let y = 0; y < 256; y += 24) {
-        if ((y / 24) % 3 === 0) {
-          ctx.fillStyle = stage.skyTheme === 'night' ? '#3f4e63' : '#7c7672';
-          ctx.fillRect(14, y, 146, 24);
-        }
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(160, y);
-        ctx.stroke();
-        const offset = (y / 24) % 2 === 0 ? 0 : 16;
-        for (let x = offset; x < 160; x += 32) {
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(x, y + 24);
-          ctx.stroke();
-        }
+      // Gravel & dirt shoulder texture (x = 0..226) blending into dry-earth ground
+      for (let k = 0; k < 1400; k++) {
+        const gx = (k * 67) % 226;
+        const gy = (k * 113) % 256;
+        ctx.fillStyle = k % 3 === 0 ? 'rgba(170, 152, 122, 0.36)' : k % 3 === 1 ? 'rgba(84, 70, 52, 0.30)' : 'rgba(118, 102, 74, 0.28)';
+        ctx.fillRect(gx, gy, k % 5 === 0 ? 3 : 2, k % 5 === 0 ? 3 : 2);
       }
 
-      // Wide dedicated green-painted Corridor bicycle lane (x = 160..232)
-      ctx.fillStyle = stage.skyTheme === 'night' ? '#14532d' : '#16a34a';
-      ctx.fillRect(160, 0, 72, 256);
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
-      ctx.fillRect(158, 0, 4, 256);
-      ctx.fillRect(229, 0, 3, 256);
+      // Soft dirt blend along outer shoulder edge (x = 0..48)
+      const outerBlend = ctx.createLinearGradient(0, 0, 48, 0);
+      outerBlend.addColorStop(0, stage.skyTheme === 'night' ? 'rgba(36,32,26,0.9)' : 'rgba(130,113,84,0.85)');
+      outerBlend.addColorStop(1, 'rgba(130,113,84,0)');
+      ctx.fillStyle = outerBlend;
+      ctx.fillRect(0, 0, 48, 256);
 
-      // Painted white bicycle symbol + directional arrow on bike lane
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.9)';
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
-      ctx.lineWidth = 3;
-      // Rear & front wheels
-      ctx.beginPath();
-      ctx.arc(196, 175, 11, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(196, 125, 11, 0, Math.PI * 2);
-      ctx.stroke();
-      // Frame & handlebars
-      ctx.beginPath();
-      ctx.moveTo(196, 175);
-      ctx.lineTo(196, 125);
-      ctx.moveTo(185, 132);
-      ctx.lineTo(207, 132);
-      ctx.stroke();
-      // Forward direction chevron
-      ctx.beginPath();
-      ctx.moveTo(196, 60);
-      ctx.lineTo(184, 78);
-      ctx.lineTo(208, 78);
-      ctx.closePath();
-      ctx.fill();
-
-      // Iconic Addis Ababa alternating black & white painted curb along road edge (x = 232..256)
+      // Iconic Addis Ababa alternating black & white painted curb along road edge (x = 226..256)
       for (let y = 0; y < 256; y += 64) {
-        ctx.fillStyle = (y / 64) % 2 === 0 ? '#f8fafc' : '#18181b';
-        ctx.fillRect(232, y, 24, 64);
+        ctx.fillStyle = (y / 64) % 2 === 0 ? '#e5e7eb' : '#18181b';
+        ctx.fillRect(226, y, 30, 64);
       }
 
-      // Red volcanic soil planter strip on outer edge of sidewalk
-      ctx.fillStyle = stage.skyTheme === 'night' ? '#450a0a' : '#8c2d19';
-      ctx.fillRect(0, 0, 12, 256);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = 4;
+      return tex;
+    };
+
+    const makeDryGroundTex = () => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = stage.skyTheme === 'night' ? '#24201a' : stage.skyTheme === 'sunset' ? '#7a6342' : '#827354';
+      ctx.fillRect(0, 0, 256, 256);
+
+      // Irregular dirt & dry-grass patches
+      for (let k = 0; k < 40; k++) {
+        const px = (k * 73 + 17) % 256;
+        const py = (k * 137 + 31) % 256;
+        const r = 14 + (k % 22);
+        ctx.fillStyle = k % 3 === 0 ? 'rgba(155, 133, 98, 0.34)' : k % 3 === 1 ? 'rgba(108, 100, 66, 0.32)' : 'rgba(122, 98, 70, 0.28)';
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Gravel & dry-grass noise speckles
+      for (let k = 0; k < 2000; k++) {
+        ctx.fillStyle = k % 3 === 0 ? 'rgba(168, 150, 120, 0.26)' : k % 3 === 1 ? 'rgba(84, 72, 54, 0.26)' : 'rgba(116, 108, 70, 0.24)';
+        ctx.fillRect((k * 53) % 256, (k * 97) % 256, 2, 2);
+      }
 
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -523,12 +547,7 @@ export class Track3D {
     };
 
     const shoulderTex = makeSidewalkTex();
-    const grassTex = makeGrainTex(
-      stage.skyTheme === 'night' ? '#072217' : stage.skyTheme === 'sunset' ? '#3d311f' : '#28603c',
-      'rgba(134,239,172,0.07)',
-      'rgba(0,0,0,0.14)',
-      false
-    );
+    const grassTex = makeDryGroundTex();
 
     const roadMat = new THREE.MeshStandardMaterial({
       map: roadTex,
@@ -731,7 +750,7 @@ export class Track3D {
     const isNearInter = (idx: number) =>
       road.intersections.some(inter => Math.abs(inter.segmentIndex - idx) <= 6);
 
-    for (let i = 8; i < count - 12; i += 9) {
+    for (let i = 6; i < count - 10; i += 5) {
       if (isNearInter(i)) continue;
       const pt = this.spinePoints[i];
       const normal = this.spineNormals[i];
@@ -739,9 +758,8 @@ export class Track3D {
 
       // Spawn walking pedestrians on both sidewalks
       for (const side of [-1, 1]) {
-        if ((i + (side > 0 ? 1 : 0)) % 3 === 0) continue;
         const dir = ((i + side) % 2 === 0) ? 1 : -1;
-        const lat = 11.7 + ((i * 7 + side) % 3) * 0.55;
+        const lat = 11.4 + ((i * 7 + side) % 4) * 0.48;
         const walker = createRealHuman3D('pedestrian');
         walker.position.copy(pt).addScaledVector(normal, side * lat);
         walker.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir > 0 ? tangent : tangent.clone().negate());
@@ -751,7 +769,7 @@ export class Track3D {
           trackZ: i * ROAD.SEGMENT_LENGTH,
           side,
           dir,
-          speed: 55 + (i % 4) * 10,
+          speed: 50 + (i % 5) * 12,
           lat
         });
       }
@@ -1116,36 +1134,33 @@ export class Track3D {
   }
 
   private buildIntersectionCrossroads(road: RoadManager) {
-    // Procedural 2-lane city street texture: grained asphalt, tire tracks, white edge lines & dashed yellow center
+    // Procedural 2-lane city street texture matching main road asphalt & white lane markings
     const makeStreetTex = (repeatY: number) => {
       const c = document.createElement('canvas');
       c.width = 256;
       c.height = 256;
       const ctx = c.getContext('2d')!;
-      ctx.fillStyle = '#1b222e';
+      ctx.fillStyle = '#60605c';
       ctx.fillRect(0, 0, 256, 256);
 
-      // Tire wear tracks
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      // Tire wear tracks matching main road
+      ctx.fillStyle = 'rgba(20, 18, 16, 0.22)';
       ctx.fillRect(46, 0, 32, 256);
       ctx.fillRect(178, 0, 32, 256);
 
       // Asphalt aggregate grain
-      for (let i = 0; i < 900; i++) {
+      for (let i = 0; i < 1200; i++) {
         const gx = (Math.sin(i * 12.9898) * 43758.5453) % 1;
         const gy = (Math.sin(i * 78.233) * 43758.5453) % 1;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.14)';
         ctx.fillRect(Math.abs(gx) * 256, Math.abs(gy) * 256, 2, 2);
       }
 
-      // White edge lines
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.78)';
-      ctx.fillRect(8, 0, 5, 256);
-      ctx.fillRect(243, 0, 5, 256);
-
-      // Dashed yellow center line
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(125, 16, 6, 112);
+      // White edge lines & dashed center lane marking matching main road (#d7d4c7)
+      ctx.fillStyle = 'rgba(215, 212, 199, 0.85)';
+      ctx.fillRect(4, 0, 3, 256);
+      ctx.fillRect(249, 0, 3, 256);
+      ctx.fillRect(126, 16, 4, 112);
 
       const tex = new THREE.CanvasTexture(c);
       tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -1157,13 +1172,13 @@ export class Track3D {
 
     const crossStreetMat = new THREE.MeshStandardMaterial({
       map: makeStreetTex(28),
-      roughness: 0.85,
-      metalness: 0.05,
+      roughness: 0.78,
+      metalness: 0,
       side: THREE.DoubleSide
     });
     const sidewalkMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      roughness: 0.92,
+      color: 0x8a7859,
+      roughness: 0.95,
       side: THREE.DoubleSide
     });
 
@@ -1201,8 +1216,8 @@ export class Track3D {
     this.avenuePoints = [];
     const aveMat = new THREE.MeshStandardMaterial({
       map: makeStreetTex(1),
-      roughness: 0.85,
-      metalness: 0.05,
+      roughness: 0.78,
+      metalness: 0,
       side: THREE.DoubleSide
     });
     const step = 4;
@@ -1274,6 +1289,23 @@ export class Track3D {
   }
 
   private buildTrackEntities(road: RoadManager) {
+    type InstancedPropType =
+      | 'SCENERY_LAMP'
+      | 'SCENERY_EUCALYPTUS'
+      | 'SCENERY_ACACIA'
+      | 'SCENERY_PALM'
+      | 'SCENERY_SHRUB'
+      | 'SCENERY_LITTER_BIN';
+
+    const instancedSites: Record<InstancedPropType, { pos: THREE.Vector3; quat: THREE.Quaternion }[]> = {
+      SCENERY_LAMP: [],
+      SCENERY_EUCALYPTUS: [],
+      SCENERY_ACACIA: [],
+      SCENERY_PALM: [],
+      SCENERY_SHRUB: [],
+      SCENERY_LITTER_BIN: []
+    };
+
     for (let i = 0; i < road.segments.length; i++) {
       const seg = road.segments[i];
 
@@ -1300,15 +1332,213 @@ export class Track3D {
         if (onCrossCorridor && typeof sprite.type === 'string' && sprite.type.startsWith('SCENERY_')) {
           continue;
         }
-        const meshData = this.instantiateSpriteMesh(sprite, road);
-        if (meshData) {
-          if (sprite.type !== 'OBSTACLE_POTHOLE' && !sprite.type.startsWith('INTERSECTION_ARROW_')) {
-            meshData.traverse(obj => {
-              if ((obj as THREE.Mesh).isMesh) {
-                obj.castShadow = true;
-              }
-            });
+
+        if (sprite.type in instancedSites) {
+          const spriteZ = seg.p1.z + (sprite.zOffset || 0);
+          const { pos, tangent, normal } = this.getPointAtZ(spriteZ);
+          const worldPos = pos.clone().addScaledVector(normal, sprite.offset * 9.0);
+          worldPos.y += 0.04;
+          const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent);
+          instancedSites[sprite.type as InstancedPropType].push({ pos: worldPos, quat });
+        }
+      }
+    }
+
+    // Pre-populate off-road ring-buffered InstancedMesh pools & starting 5 chunks
+    this.initOffroadInstancedPool();
+    const totalChunks = Math.ceil(road.segments.length / this.CHUNK_SIZE);
+    for (let c = 0; c < Math.min(5, totalChunks); c++) {
+      this.populateChunk(c, road);
+    }
+
+    // Batch repeated trees, lamps, shrubs & bins into InstancedMesh draw calls
+    const propBuilders: Record<InstancedPropType, { build: () => THREE.Group; shadow: boolean }> = {
+      SCENERY_LAMP: { build: createStreetLamp3D, shadow: true },
+      SCENERY_EUCALYPTUS: { build: createEucalyptusTree3D, shadow: true },
+      SCENERY_ACACIA: { build: createAcaciaTree3D, shadow: true },
+      SCENERY_PALM: { build: createPalmTree3D, shadow: true },
+      SCENERY_SHRUB: { build: createShrub3D, shadow: false },
+      SCENERY_LITTER_BIN: { build: createLitterBin3D, shadow: false }
+    };
+
+    const parentMat = new THREE.Matrix4();
+    const childMat = new THREE.Matrix4();
+    const finalMat = new THREE.Matrix4();
+    const unitScale = new THREE.Vector3(1, 1, 1);
+
+    (Object.keys(instancedSites) as InstancedPropType[]).forEach(type => {
+      const sites = instancedSites[type];
+      if (!sites.length) return;
+      const { build, shadow } = propBuilders[type];
+      const template = build();
+      template.updateMatrixWorld(true);
+
+      template.traverse(obj => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          const inst = new THREE.InstancedMesh(m.geometry, m.material, sites.length);
+          inst.castShadow = shadow && m.castShadow;
+          inst.receiveShadow = m.receiveShadow;
+          childMat.copy(m.matrixWorld);
+          for (let idx = 0; idx < sites.length; idx++) {
+            parentMat.compose(sites[idx].pos, sites[idx].quat, unitScale);
+            finalMat.multiplyMatrices(parentMat, childMat);
+            inst.setMatrixAt(idx, finalMat);
           }
+          inst.instanceMatrix.needsUpdate = true;
+          this.sceneryGroup.add(inst);
+        }
+      });
+    });
+  }
+
+  private acquireSpriteMesh(sprite: SpriteInstance, road: RoadManager): THREE.Object3D | null {
+    const pool = this.meshPool.get(sprite.type);
+    if (pool && pool.length > 0) {
+      const reused = pool.pop()!;
+      reused.visible = true;
+      return reused;
+    }
+    const created = this.instantiateSpriteMesh(sprite, road);
+    if (created) {
+      created.userData.canCastShadow =
+        sprite.type.startsWith('TRAFFIC_') ||
+        sprite.type.startsWith('SCENERY_BUILDING_') ||
+        sprite.type === 'CHECKPOINT_GATE';
+    }
+    return created;
+  }
+
+  private initOffroadInstancedPool() {
+    const specs: { build: () => THREE.Group; capacity: number; shadow: boolean }[] = [
+      { build: createEucalyptusTree3D, capacity: 160, shadow: true },
+      { build: createShrub3D, capacity: 240, shadow: false },
+      { build: createRock3D, capacity: 160, shadow: false },
+      { build: createFence3D, capacity: 100, shadow: false },
+      { build: createSmallHouse3D, capacity: 64, shadow: true }
+    ];
+    const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+
+    this.offroadRing = specs.map(({ build, capacity, shadow }) => {
+      const tpl = build();
+      tpl.updateMatrixWorld(true);
+      const meshes: THREE.InstancedMesh[] = [];
+      const childMats: THREE.Matrix4[] = [];
+      tpl.traverse(obj => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          const inst = new THREE.InstancedMesh(m.geometry, m.material, capacity);
+          inst.frustumCulled = false;
+          inst.castShadow = shadow && m.castShadow;
+          inst.receiveShadow = m.receiveShadow;
+          for (let i = 0; i < capacity; i++) inst.setMatrixAt(i, zeroMat);
+          inst.instanceMatrix.needsUpdate = true;
+          meshes.push(inst);
+          childMats.push(m.matrixWorld.clone());
+          this.sceneryGroup.add(inst);
+        }
+      });
+      return { meshes, childMats, cursor: 0, capacity };
+    });
+  }
+
+  private pushOffroadInstance(kindIdx: number, pos: THREE.Vector3, rotY: number, scale: number) {
+    const ring = this.offroadRing[kindIdx];
+    if (!ring) return;
+    const slot = ring.cursor % ring.capacity;
+    ring.cursor++;
+
+    const parent = new THREE.Matrix4();
+    const quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
+    parent.compose(pos, quat, new THREE.Vector3(scale, scale, scale));
+    const finalMat = new THREE.Matrix4();
+
+    for (let i = 0; i < ring.meshes.length; i++) {
+      finalMat.multiplyMatrices(parent, ring.childMats[i]);
+      ring.meshes[i].setMatrixAt(slot, finalMat);
+      ring.meshes[i].instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private streamOffroadChunk(chunkIdx: number, road: RoadManager) {
+    if (this.offroadRing.length === 0) return;
+    const start = chunkIdx * this.CHUNK_SIZE;
+    const end = Math.min(this.spinePoints.length, start + this.CHUNK_SIZE);
+    const hash = (a: number, b: number) => {
+      const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+      return n - Math.floor(n);
+    };
+
+    for (let i = start; i < end; i += 2) {
+      if (i < 6 || i >= this.spinePoints.length - 6) continue;
+      if (i >= 20 && Math.min(i % 36, 36 - (i % 36)) <= 4) continue;
+      if (road.intersections.some(inter => Math.abs(inter.segmentIndex - i) <= 6)) continue;
+
+      const pt = this.spinePoints[i];
+      const nm = this.spineNormals[i];
+      const tang = this.spineTangents[i];
+      const roadAngle = Math.atan2(tang.x, tang.z);
+
+      for (const side of [-1, 1]) {
+        const r1 = hash(i, side * 13);
+        const r2 = hash(i + 7, side * 29);
+        const r3 = hash(i + 19, side * 41);
+
+        // Denser near road (17m..44m), sparser further out (44m..108m)
+        const nearBand = r1 < 0.65;
+        const distM = nearBand ? (17 + r2 * 27) : (44 + r2 * 64);
+        // Avoid overlapping parallel avenues at ±120m
+        if (distM > 106) continue;
+
+        const worldPos = pt.clone().addScaledVector(nm, side * distM);
+        worldPos.y -= 0.03;
+
+        if (r3 < 0.28) {
+          this.pushOffroadInstance(0, worldPos, r1 * Math.PI * 2, 0.85 + r2 * 0.45); // Eucalyptus
+        } else if (r3 < 0.56) {
+          this.pushOffroadInstance(1, worldPos, r1 * Math.PI * 2, 0.8 + r2 * 0.6); // Shrub
+        } else if (r3 < 0.78) {
+          this.pushOffroadInstance(2, worldPos, r1 * Math.PI * 2, 0.7 + r2 * 0.9); // Rock
+        } else if (r3 < 0.91 && nearBand) {
+          this.pushOffroadInstance(3, worldPos, roadAngle, 1.0); // Fence parallel to road
+        } else if (r3 >= 0.91) {
+          this.pushOffroadInstance(4, worldPos, roadAngle + (side > 0 ? -Math.PI / 2 : Math.PI / 2), 0.95 + r2 * 0.25); // Small house
+        }
+      }
+    }
+  }
+
+  private populateChunk(chunkIdx: number, road: RoadManager) {
+    if (this.loadedChunks.has(chunkIdx)) return;
+    this.loadedChunks.add(chunkIdx);
+    this.streamOffroadChunk(chunkIdx, road);
+    const start = chunkIdx * this.CHUNK_SIZE;
+    const end = Math.min(road.segments.length, start + this.CHUNK_SIZE);
+
+    for (let i = start; i < end; i++) {
+      const seg = road.segments[i];
+      const onCrossCorridor =
+        (i >= 20 && Math.min(i % 36, 36 - (i % 36)) <= 4) ||
+        road.intersections.some(inter => Math.abs(inter.segmentIndex - i) <= 6);
+
+      for (const sprite of seg.sprites) {
+        if (sprite.collected || sprite.mesh3d) continue;
+        if (onCrossCorridor && typeof sprite.type === 'string' && sprite.type.startsWith('SCENERY_')) {
+          sprite.collected = true;
+          continue;
+        }
+        if (
+          sprite.type === 'SCENERY_LAMP' ||
+          sprite.type === 'SCENERY_EUCALYPTUS' ||
+          sprite.type === 'SCENERY_ACACIA' ||
+          sprite.type === 'SCENERY_PALM' ||
+          sprite.type === 'SCENERY_SHRUB' ||
+          sprite.type === 'SCENERY_LITTER_BIN'
+        ) {
+          continue;
+        }
+        const meshData = this.acquireSpriteMesh(sprite, road);
+        if (meshData) {
           sprite.mesh3d = meshData;
           this.entitiesGroup.add(meshData);
         }
@@ -1316,8 +1546,38 @@ export class Track3D {
     }
   }
 
+  private releaseChunk(chunkIdx: number, road: RoadManager) {
+    if (!this.loadedChunks.delete(chunkIdx)) return;
+    const start = chunkIdx * this.CHUNK_SIZE;
+    const end = Math.min(road.segments.length, start + this.CHUNK_SIZE);
+
+    for (let i = start; i < end; i++) {
+      const seg = road.segments[i];
+      for (const sprite of seg.sprites) {
+        const mesh = sprite.mesh3d as THREE.Object3D | undefined;
+        if (!mesh) continue;
+        mesh.visible = false;
+        this.entitiesGroup.remove(mesh);
+        let pool = this.meshPool.get(sprite.type);
+        if (!pool) {
+          pool = [];
+          this.meshPool.set(sprite.type, pool);
+        }
+        if (pool.length < 48) {
+          pool.push(mesh);
+        }
+        sprite.mesh3d = undefined;
+      }
+    }
+  }
+
   private instantiateSpriteMesh(sprite: SpriteInstance, road: RoadManager): THREE.Object3D | null {
     switch (sprite.type) {
+      case 'TRAFFIC_MINIBUS': {
+        const v = createMinibus3D(false);
+        v.group.userData.vehicleModel = v;
+        return v.group;
+      }
       case 'TRAFFIC_LADA': {
         const v = createLada3D(false);
         v.group.userData.vehicleModel = v;
@@ -1325,6 +1585,11 @@ export class Track3D {
       }
       case 'TRAFFIC_BAJAJ': {
         const v = createBajaj3D(false);
+        v.group.userData.vehicleModel = v;
+        return v.group;
+      }
+      case 'TRAFFIC_YELLOW_TAXI': {
+        const v = createYellowTaxi3D(false);
         v.group.userData.vehicleModel = v;
         return v.group;
       }
@@ -1393,6 +1658,10 @@ export class Track3D {
         return createEucalyptusTree3D();
       case 'SCENERY_PALM':
         return createPalmTree3D();
+      case 'SCENERY_SHRUB':
+        return createShrub3D();
+      case 'SCENERY_LITTER_BIN':
+        return createLitterBin3D();
       case 'SCENERY_LAMP':
         return createStreetLamp3D();
       case 'SCENERY_BILLBOARD':
@@ -1428,6 +1697,39 @@ export class Track3D {
     const totalTrackZ = road.trackLength;
     const now = Date.now();
 
+    // Stream city chunks around player: recycle behind, queue ahead, build at most 1 chunk per frame
+    const totalChunks = Math.ceil(road.segments.length / this.CHUNK_SIZE);
+    if (totalChunks > 0) {
+      const playerSeg = Math.max(0, Math.floor(playerZ / ROAD.SEGMENT_LENGTH));
+      const playerChunk = Math.floor(playerSeg / this.CHUNK_SIZE);
+      const minKeep = Math.max(0, playerChunk - 4);
+      const maxKeep = Math.min(totalChunks - 1, playerChunk + 11);
+
+      for (const c of Array.from(this.loadedChunks)) {
+        if (c < minKeep || c > maxKeep) {
+          this.releaseChunk(c, road);
+        }
+      }
+      for (let c = minKeep; c <= maxKeep; c++) {
+        if (!this.loadedChunks.has(c) && !this.pendingChunks.includes(c)) {
+          this.pendingChunks.push(c);
+        }
+      }
+      // Ensure immediate chunks around player are always populated; stream outer chunks 1 per frame
+      for (let c = Math.max(minKeep, playerChunk - 1); c <= Math.min(maxKeep, playerChunk + 2); c++) {
+        if (!this.loadedChunks.has(c)) {
+          this.populateChunk(c, road);
+        }
+      }
+      if (this.pendingChunks.length > 0) {
+        this.pendingChunks.sort((a, b) => Math.abs(a - playerChunk) - Math.abs(b - playerChunk));
+        const nextChunk = this.pendingChunks.shift()!;
+        if (nextChunk >= minKeep && nextChunk <= maxKeep && !this.loadedChunks.has(nextChunk)) {
+          this.populateChunk(nextChunk, road);
+        }
+      }
+    }
+
     // Alternate Police Strobes
     const redOn = now % 300 < 150;
     for (const pl of this.policeLights) {
@@ -1451,7 +1753,7 @@ export class Track3D {
       let dist = c.trackZ - playerZ;
       if (dist < -totalTrackZ / 2) dist += totalTrackZ;
       if (dist > totalTrackZ / 2) dist -= totalTrackZ;
-      if (dist < -8000 || dist > 18000) {
+      if (dist < -2500 || dist > 5000) {
         c.mesh.visible = false;
         continue;
       }
@@ -1465,16 +1767,18 @@ export class Track3D {
       }
     }
 
-    // Move 3D sidewalk pedestrians along both walkways
+    // Move 3D sidewalk pedestrians along both walkways (tightly culled to keep rigged GLB draw calls low)
+    let visibleWalkers = 0;
     for (const w of this.sidewalkWalkers) {
       w.trackZ = (w.trackZ + w.dir * w.speed * dt + totalTrackZ) % totalTrackZ;
       let dist = w.trackZ - playerZ;
       if (dist < -totalTrackZ / 2) dist += totalTrackZ;
       if (dist > totalTrackZ / 2) dist -= totalTrackZ;
-      if (dist < -8000 || dist > 16000) {
+      if (dist < -1800 || dist > 4800 || visibleWalkers >= 12) {
         w.mesh.visible = false;
         continue;
       }
+      visibleWalkers++;
       w.mesh.visible = true;
       const { pos, tangent, normal } = this.getPointAtZ(w.trackZ);
       w.mesh.position.copy(pos).addScaledVector(normal, w.side * w.lat);
@@ -1516,12 +1820,8 @@ export class Track3D {
     for (let i = 0; i < segments.length; i++) {
       const seg = segments[i];
       for (const sprite of seg.sprites) {
-        const mesh = sprite.mesh3d as THREE.Object3D | undefined;
-        if (!mesh) continue;
-
-        // Hide collected items
         if (sprite.collected) {
-          mesh.visible = false;
+          if (sprite.mesh3d) (sprite.mesh3d as THREE.Object3D).visible = false;
           continue;
         }
 
@@ -1532,15 +1832,49 @@ export class Track3D {
         if (dist < -totalTrackZ / 2) dist += totalTrackZ;
         if (dist > totalTrackZ / 2) dist -= totalTrackZ;
 
-        // View frustum draw distance (~330m ahead / ~210m behind for buildings, ~150m behind for entities)
-        const maxDrawDist = mesh.userData.isBuilding ? 22000 : 18000;
-        const minDrawDist = mesh.userData.isBuilding ? -14000 : -10000;
+        const isBuilding = typeof sprite.type === 'string' && sprite.type.startsWith('SCENERY_BUILDING_');
+        const maxDrawDist = isBuilding ? 14000 : 12000;
+        const minDrawDist = isBuilding ? -5000 : -3500;
+
         if (dist < minDrawDist || dist > maxDrawDist) {
-          mesh.visible = false;
+          if (sprite.mesh3d) (sprite.mesh3d as THREE.Object3D).visible = false;
           continue;
         }
 
+        // Ensure moving traffic (or any visible non-instanced sprite) always has an active 3D mesh
+        let mesh = sprite.mesh3d as THREE.Object3D | undefined;
+        if (!mesh) {
+          if (
+            sprite.type === 'SCENERY_LAMP' ||
+            sprite.type === 'SCENERY_EUCALYPTUS' ||
+            sprite.type === 'SCENERY_ACACIA' ||
+            sprite.type === 'SCENERY_PALM' ||
+            sprite.type === 'SCENERY_SHRUB' ||
+            sprite.type === 'SCENERY_LITTER_BIN'
+          ) {
+            continue;
+          }
+          const acquired = this.acquireSpriteMesh(sprite, road);
+          if (!acquired) continue;
+          sprite.mesh3d = acquired;
+          this.entitiesGroup.add(acquired);
+          mesh = acquired;
+        }
+
         mesh.visible = true;
+
+        // Only cast shadows from nearby traffic and large nearby objects inside the shadow frustum
+        if (mesh.userData.canCastShadow) {
+          const shouldShadow = dist > -1200 && dist < 2400;
+          if (mesh.userData.lastCastShadow !== shouldShadow) {
+            mesh.userData.lastCastShadow = shouldShadow;
+            mesh.traverse(obj => {
+              if ((obj as THREE.Mesh).isMesh) {
+                obj.castShadow = shouldShadow;
+              }
+            });
+          }
+        }
 
         const { pos, tangent, normal } = this.getPointAtZ(spriteZ);
         const worldPos = pos.clone().addScaledVector(normal, sprite.offset * 9.0);
@@ -1569,6 +1903,18 @@ export class Track3D {
               b.material = rightOn ? materials.blinkerAmberOn : materials.blinkerAmberOff;
             }
           }
+          if (vModel.taillights) {
+            const tlMat = sprite.isYielding ? materials.taillightBraking : materials.taillight;
+            for (const tl of vModel.taillights) {
+              tl.material = tlMat;
+            }
+          }
+          if (vModel.wheels && sprite.speed) {
+            const spinDelta = dt * sprite.speed * 0.005;
+            for (const w of vModel.wheels) {
+              w.rotation.x += spinDelta;
+            }
+          }
         }
 
         if (sprite.type === 'ITEM_BIRR') {
@@ -1593,7 +1939,7 @@ export class Track3D {
             wavingArm.rotation.z = 2.45 + Math.sin(now * 0.008 + spriteZ * 0.02) * 0.28;
           }
         } else {
-          worldPos.y += 0.09;
+          worldPos.y += 0.08;
           mesh.position.copy(worldPos);
         }
       }
