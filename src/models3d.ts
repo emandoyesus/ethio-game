@@ -1,115 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createRealHuman3D } from './characters3d';
 import type { VehicleId } from './types';
-
-const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('/draco/');
-const carGltfLoader = new GLTFLoader();
-carGltfLoader.setDRACOLoader(dracoLoader);
-carGltfLoader.setMeshoptDecoder(MeshoptDecoder);
-
-const loadedCarGLTFs: Record<string, GLTF> = {};
-const loadCarPromises: Record<string, Promise<GLTF>> = {};
-
-function loadCarGLTF(url: string): Promise<GLTF> {
-  if (loadedCarGLTFs[url]) return Promise.resolve(loadedCarGLTFs[url]);
-  if (!loadCarPromises[url]) {
-    loadCarPromises[url] = new Promise((resolve, reject) => {
-      carGltfLoader.load(
-        url,
-        gltf => {
-          loadedCarGLTFs[url] = gltf;
-          resolve(gltf);
-        },
-        undefined,
-        reject
-      );
-    });
-  }
-  return loadCarPromises[url];
-}
-
-function attachRealCarGLB(
-  group: THREE.Group,
-  url: string,
-  targetLength: number,
-  yawAdjust: number,
-  paintHex?: number,
-  paintKeywords: string[] = ['body', 'paint', 'car', 'main']
-) {
-  // Tag existing procedural meshes as placeholders (keep lights, targets, and flame jets)
-  const placeholders: THREE.Object3D[] = [];
-  for (const child of group.children) {
-    if ((child as THREE.Light).isLight || child.type === 'Object3D' || child.userData.keepOnGLB) {
-      continue;
-    }
-    placeholders.push(child);
-  }
-
-  loadCarGLTF(url)
-    .then(gltf => {
-      const model = gltf.scene.clone(true);
-      model.traverse(obj => {
-        const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-
-        if (paintHex !== undefined && mesh.material) {
-          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          const newMats = mats.map(m => {
-            const matName = (m.name || '').toLowerCase();
-            const nodeName = (mesh.name || '').toLowerCase();
-            if (paintKeywords.some(k => matName.includes(k) || nodeName.includes(k))) {
-              const cloned = m.clone() as THREE.MeshStandardMaterial;
-              if (cloned.color) cloned.color.setHex(paintHex);
-              return cloned;
-            }
-            return m;
-          });
-          mesh.material = Array.isArray(mesh.material) ? newMats : newMats[0];
-        }
-      });
-
-      const wrapper = new THREE.Group();
-      model.rotation.y = yawAdjust;
-      wrapper.add(model);
-
-      // Auto-orient if width > length, then normalize scale & ground alignment
-      wrapper.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(wrapper);
-      const size = new THREE.Vector3();
-      box.getSize(size);
-      if (size.x > size.z * 1.12) {
-        model.rotation.y += Math.PI / 2;
-        wrapper.updateMatrixWorld(true);
-        box.setFromObject(wrapper);
-        box.getSize(size);
-      }
-
-      const maxHoriz = Math.max(0.01, size.z);
-      const scale = targetLength / maxHoriz;
-      wrapper.scale.setScalar(scale);
-      wrapper.updateMatrixWorld(true);
-
-      const scaledBox = new THREE.Box3().setFromObject(wrapper);
-      const center = new THREE.Vector3();
-      scaledBox.getCenter(center);
-      wrapper.position.set(-center.x, -scaledBox.min.y, -center.z);
-
-      for (const p of placeholders) {
-        group.remove(p);
-      }
-      group.add(wrapper);
-    })
-    .catch(() => {
-      // Keep procedural placeholder if GLB fails to load
-    });
-}
 
 // Materials cache to maximize performance and batching
 export const materials = {
@@ -711,8 +603,6 @@ export function createLada3D(isPlayer: boolean = false): Vehicle3DModel {
   rightRB.position.set(0.84, 0.68, -2.2);
   group.add(rightRB);
 
-  attachRealCarGLB(group, '/models/ferrari.glb', 4.45, Math.PI, 0x1d4ed8, ['paint', 'body', 'car', 'red']);
-
   return {
     group,
     wheels,
@@ -724,51 +614,116 @@ export function createLada3D(isPlayer: boolean = false): Vehicle3DModel {
   };
 }
 
-// 3. Addis Bajaj (Auto-rickshaw 3-wheeler)
+// 3. Addis Bajaj (Sculpted cowl, windshield, tubular canopy & 3 realistic wheels)
 export function createBajaj3D(isPlayer: boolean = false): Vehicle3DModel {
   const group = new THREE.Group();
   const wheels: THREE.Mesh[] = [];
 
-  const body = new THREE.Mesh(new RoundedBoxGeometry(1.4, 0.75, 2.6, 1, 0.14), materials.bajajBlue);
-  body.position.set(0, 0.6, 0);
+  // Sculpted Bajaj body shell (curved nose, step-through floor, rear engine deck)
+  const bodyGeo = extrudeCarProfile(
+    [
+      [-1.28, 0.28],
+      [0.95, 0.28],
+      [1.82, 0.45],
+      [1.92, 0.92],
+      [1.58, 1.02],
+      [1.22, 0.44],
+      [-0.35, 0.44],
+      [-0.5, 0.96],
+      [-1.25, 0.96],
+      [-1.34, 0.56]
+    ],
+    1.36,
+    0.05
+  );
+  const body = new THREE.Mesh(bodyGeo, materials.bajajBlue);
   body.castShadow = true;
   group.add(body);
 
-  const hood = new THREE.Mesh(new RoundedBoxGeometry(0.9, 0.65, 0.9, 1, 0.16), materials.bajajBlue);
-  hood.position.set(0, 0.6, 1.55);
-  group.add(hood);
+  // Front windshield + round chrome-bezel headlight
+  const bajajGlass = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.48, 0.05), materials.glass);
+  bajajGlass.position.set(0, 1.24, 1.48);
+  bajajGlass.rotation.x = -0.35;
+  group.add(bajajGlass);
 
-  const canopy = new THREE.Mesh(new RoundedBoxGeometry(1.42, 0.9, 2.4, 1, 0.19), materials.rubber);
-  canopy.position.set(0, 1.4, -0.1);
-  group.add(canopy);
+  const hlBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 14), materials.chrome);
+  hlBezel.rotation.x = Math.PI / 2;
+  hlBezel.position.set(0, 0.78, 1.9);
+  group.add(hlBezel);
 
-  const wheelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.22, 14).rotateZ(Math.PI / 2);
+  const hlLens = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 14), materials.headlightOn);
+  hlLens.rotation.x = Math.PI / 2;
+  hlLens.position.set(0, 0.78, 1.91);
+  group.add(hlLens);
 
-  // Single Front Wheel
-  const frontWheel = new THREE.Mesh(wheelGeo, materials.rubber);
+  // Front wheel fender
+  const frontFender = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.05, 8, 14, Math.PI), materials.bajajBlue);
+  frontFender.rotation.y = Math.PI / 2;
+  frontFender.position.set(0, 0.34, 1.65);
+  group.add(frontFender);
+
+  // Tubular steel canopy frame + dark canvas roof
+  const canopyRoof = new THREE.Mesh(new RoundedBoxGeometry(1.38, 0.14, 2.35, 2, 0.05), materials.rubber);
+  canopyRoof.position.set(0, 1.72, 0.05);
+  canopyRoof.castShadow = true;
+  group.add(canopyRoof);
+
+  const canopyBack = new THREE.Mesh(new RoundedBoxGeometry(1.34, 0.76, 0.08, 1, 0.02), materials.rubber);
+  canopyBack.position.set(0, 1.32, -1.1);
+  group.add(canopyBack);
+
+  const postGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.85, 8);
+  [[-0.64, 1.3, 1.1], [0.64, 1.3, 1.1], [-0.64, 1.3, -1.05], [0.64, 1.3, -1.05]].forEach(p => {
+    const post = new THREE.Mesh(postGeo, materials.chrome);
+    post.position.set(p[0], p[1], p[2]);
+    group.add(post);
+  });
+
+  // Driver & Passenger Bench Seats
+  const driverSeat = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.14, 0.42, 1, 0.04), materials.clay);
+  driverSeat.position.set(0, 0.62, 0.68);
+  group.add(driverSeat);
+  const rearSeat = new THREE.Mesh(new RoundedBoxGeometry(1.16, 0.18, 0.48, 1, 0.04), materials.clay);
+  rearSeat.position.set(0, 0.64, -0.58);
+  group.add(rearSeat);
+
+  // Single Front Wheel + Dual Rear Wheels (5-spoke alloy rims)
+  const frontWheel = createRealisticWheel(0.3, 0.22);
   frontWheel.position.set(0, 0.3, 1.65);
   group.add(frontWheel);
   wheels.push(frontWheel);
 
-  // Dual Rear Wheels
-  [-0.75, 0.75].forEach(x => {
-    const rWheel = new THREE.Mesh(wheelGeo, materials.rubber);
+  [-0.72, 0.72].forEach(x => {
+    const rWheel = createRealisticWheel(0.3, 0.22);
     rWheel.position.set(x, 0.3, -0.9);
     group.add(rWheel);
     wheels.push(rWheel);
   });
 
+  // Rear bumper & dual taillights
+  const bRearBumper = new THREE.Mesh(new RoundedBoxGeometry(1.36, 0.12, 0.12, 1, 0.03), materials.chrome);
+  bRearBumper.position.set(0, 0.34, -1.34);
+  group.add(bRearBumper);
+
+  const bTlGeo = new THREE.BoxGeometry(0.18, 0.12, 0.06);
+  const leftTL = new THREE.Mesh(bTlGeo, materials.taillight);
+  leftTL.position.set(-0.5, 0.55, -1.33);
+  group.add(leftTL);
+  const rightTL = new THREE.Mesh(bTlGeo, materials.taillight);
+  rightTL.position.set(0.5, 0.55, -1.33);
+  group.add(rightTL);
+
   const headlights: THREE.SpotLight[] = [];
   if (isPlayer) {
     const spot = new THREE.SpotLight(0xfff8e7, 3.0, 40, Math.PI / 6, 0.4);
-    spot.position.set(0, 0.7, 2.0);
+    spot.position.set(0, 0.78, 2.0);
     spot.target.position.set(0, 0, 20);
     group.add(spot);
     group.add(spot.target);
     headlights.push(spot);
   }
 
-  // 3D Dual Boost Flame Jets
+  // 3D Boost Flame Jet
   const boostFlameJets: THREE.Mesh[] = [];
   if (isPlayer) {
     const flameGeo = new THREE.ConeGeometry(0.08, 0.9, 8);
@@ -780,16 +735,16 @@ export function createBajaj3D(isPlayer: boolean = false): Vehicle3DModel {
     boostFlameJets.push(jet);
   }
 
-  const blinkerGeo = new THREE.BoxGeometry(0.14, 0.14, 0.08);
+  const blinkerGeo = new THREE.BoxGeometry(0.12, 0.1, 0.06);
   const leftBlinker = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  leftBlinker.position.set(-0.7, 0.55, -1.32);
+  leftBlinker.position.set(-0.64, 0.55, -1.33);
   group.add(leftBlinker);
 
   const rightBlinker = new THREE.Mesh(blinkerGeo, materials.blinkerAmberOff);
-  rightBlinker.position.set(0.7, 0.55, -1.32);
+  rightBlinker.position.set(0.64, 0.55, -1.33);
   group.add(rightBlinker);
 
-  return { group, wheels, headlights, leftBlinkers: [leftBlinker], rightBlinkers: [rightBlinker], boostFlameJets };
+  return { group, wheels, headlights, taillights: [leftTL, rightTL], leftBlinkers: [leftBlinker], rightBlinkers: [rightBlinker], boostFlameJets };
 }
 
 // 4. Isuzu Heavy Freight Truck
@@ -827,10 +782,23 @@ export function createIsuzu3D(isPlayer: boolean = false): Vehicle3DModel {
     group.add(hl);
   });
 
-  const box = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.2, 4.6), materials.clay);
+  // Corrugated cargo box + side underrun guardrails
+  const box = new THREE.Mesh(new THREE.BoxGeometry(2.42, 2.15, 4.6), materials.clay);
   box.position.set(0, 1.85, -1.4);
   box.castShadow = true;
   group.add(box);
+
+  for (let rz = -3.4; rz <= 0.6; rz += 0.5) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(2.46, 2.08, 0.07), materials.bldgDarkTrim);
+    rib.position.set(0, 1.85, rz);
+    group.add(rib);
+  }
+
+  [-1.22, 1.22].forEach(gx => {
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 1.9), materials.chrome);
+    guard.position.set(gx, 0.52, 0.35);
+    group.add(guard);
+  });
 
   [
     [-1.2, 0.48, 1.9],
@@ -905,8 +873,6 @@ export function createIsuzu3D(isPlayer: boolean = false): Vehicle3DModel {
   rightRB.position.set(1.12, 0.72, -3.72);
   group.add(rightRB);
 
-  attachRealCarGLB(group, '/models/CesiumMilkTruck.glb', 5.6, 0, 0xea580c, ['truck']);
-
   return {
     group,
     wheels,
@@ -923,27 +889,24 @@ export function createPolice3D(isPlayer: boolean = false): Vehicle3DModel {
   const model = createLada3D(isPlayer);
   (model.group.children[0] as THREE.Mesh).material = materials.policeWhite;
 
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.24, 4.0), materials.policeBlue);
-  stripe.position.set(0, 0.72, 0);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.2, 3.8), materials.policeBlue);
+  stripe.position.set(0, 0.68, -0.05);
   model.group.add(stripe);
 
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.32), materials.chrome);
-  bar.position.set(0, 1.75, -0.2);
-  bar.userData.keepOnGLB = true;
+  const bar = new THREE.Mesh(new RoundedBoxGeometry(0.95, 0.12, 0.28, 1, 0.03), materials.chrome);
+  bar.position.set(0, 1.56, -0.18);
   model.group.add(bar);
 
   const strobeRed = new THREE.PointLight(0xef4444, 4.5, 20);
-  strobeRed.position.set(-0.35, 1.9, -0.2);
+  strobeRed.position.set(-0.35, 1.72, -0.18);
   model.group.add(strobeRed);
 
   const strobeBlue = new THREE.PointLight(0x3b82f6, 4.5, 20);
-  strobeBlue.position.set(0.35, 1.9, -0.2);
+  strobeBlue.position.set(0.35, 1.72, -0.18);
   model.group.add(strobeBlue);
 
   model.policeStrobeRed = strobeRed;
   model.policeStrobeBlue = strobeBlue;
-
-  attachRealCarGLB(model.group, '/models/ferrari.glb', 4.45, Math.PI, 0xf1f5f9, ['paint', 'body', 'car', 'red']);
 
   return model;
 }
@@ -958,23 +921,64 @@ export function createEV3D(): Vehicle3DModel {
   const bodyMats = [materials.evWhite, materials.evTeal, materials.evSilver];
   const bodyMat = bodyMats[Math.floor(Math.random() * bodyMats.length)];
 
-  // Sleek aerodynamic lower chassis
-  const lower = new THREE.Mesh(new RoundedBoxGeometry(1.94, 0.68, 4.45, 3, 0.14), bodyMat);
-  lower.position.set(0, 0.62, 0);
+  // Sleek aerodynamic crossover lower body & fastback glasshouse
+  const lowerGeo = extrudeCarProfile(
+    [
+      [-2.18, 0.36],
+      [2.16, 0.36],
+      [2.24, 0.66],
+      [2.12, 0.92],
+      [1.15, 1.02],
+      [-1.78, 1.02],
+      [-2.22, 0.78]
+    ],
+    1.94,
+    0.07
+  );
+  const lower = new THREE.Mesh(lowerGeo, bodyMat);
   lower.castShadow = true;
   lower.receiveShadow = true;
   group.add(lower);
 
-  // Sloped glasshouse cabin
-  const cabin = new THREE.Mesh(new RoundedBoxGeometry(1.72, 0.56, 2.55, 3, 0.16), materials.glass);
-  cabin.position.set(0, 1.18, -0.18);
+  // Dark lower diffuser & side cladding
+  const diffuser = new THREE.Mesh(new RoundedBoxGeometry(1.9, 0.16, 4.32, 1, 0.03), materials.rubber);
+  diffuser.position.set(0, 0.36, 0);
+  group.add(diffuser);
+
+  // Fastback glasshouse cabin
+  const cabinGeo = extrudeCarProfile(
+    [
+      [-1.78, 0.98],
+      [1.12, 0.98],
+      [0.42, 1.52],
+      [-1.24, 1.5]
+    ],
+    1.68,
+    0.06
+  );
+  const cabin = new THREE.Mesh(cabinGeo, materials.glass);
   cabin.castShadow = true;
   group.add(cabin);
 
-  // Body-color roof cap
-  const roof = new THREE.Mesh(new RoundedBoxGeometry(1.54, 0.09, 2.1, 2, 0.04), bodyMat);
-  roof.position.set(0, 1.46, -0.22);
+  // Body-color roof cap + side mirrors
+  const roof = new THREE.Mesh(new RoundedBoxGeometry(1.48, 0.07, 1.65, 2, 0.03), bodyMat);
+  roof.position.set(0, 1.51, -0.4);
   group.add(roof);
+
+  [-0.96, 0.96].forEach(mx => {
+    const mirror = new THREE.Mesh(new RoundedBoxGeometry(0.18, 0.11, 0.14, 1, 0.03), bodyMat);
+    mirror.position.set(mx, 1.08, 0.72);
+    group.add(mirror);
+  });
+
+  // Wheel Arch Fender Flares
+  const evArchGeo = new THREE.TorusGeometry(0.41, 0.045, 8, 16, Math.PI);
+  evArchGeo.rotateY(Math.PI / 2);
+  for (const [ax, az] of [[-0.94, 1.38], [0.94, 1.38], [-0.94, -1.38], [0.94, -1.38]]) {
+    const arch = new THREE.Mesh(evArchGeo, materials.rubber);
+    arch.position.set(ax, 0.36, az);
+    group.add(arch);
+  }
 
   // Signature EV full-width front & rear LED lightbars
   const frontBar = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.07, 0.08), materials.evLightbar);
@@ -1004,24 +1008,13 @@ export function createEV3D(): Vehicle3DModel {
     rightBlinkers.push(bR);
   }
 
-  // Alloy wheels
-  const tireGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 16);
-  tireGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.26, 12);
-  rimGeo.rotateZ(Math.PI / 2);
-
+  // 5-spoke alloy wheels
   for (const [wx, wz] of [[-0.92, 1.38], [0.92, 1.38], [-0.92, -1.38], [0.92, -1.38]]) {
-    const tire = new THREE.Mesh(tireGeo, materials.rubber);
+    const tire = createRealisticWheel(0.36, 0.24);
     tire.position.set(wx, 0.36, wz);
-    tire.castShadow = true;
-    const rim = new THREE.Mesh(rimGeo, materials.hubcap);
-    tire.add(rim);
     group.add(tire);
     wheels.push(tire);
   }
-
-  const evHex = bodyMat === materials.evWhite ? 0xf1f5f9 : bodyMat === materials.evTeal ? 0x0d9488 : 0xcbd5e1;
-  attachRealCarGLB(group, '/models/CarConcept.glb', 4.5, 0, evHex, ['paint', 'carmine', 'body']);
 
   return { group, wheels, headlights: [], leftBlinkers, rightBlinkers };
 }
@@ -1058,6 +1051,19 @@ export function createElectricBus3D(): Vehicle3DModel {
   sideGlass.position.set(0, 2.35, -0.2);
   group.add(sideGlass);
 
+  // Side Window Mullions & Transit Mirrors
+  const mullionGeo = new THREE.BoxGeometry(2.5, 0.9, 0.09);
+  for (let mz = -3.5; mz <= 3.5; mz += 1.0) {
+    const m = new THREE.Mesh(mullionGeo, materials.minibusWhite);
+    m.position.set(0, 2.35, mz);
+    group.add(m);
+  }
+  [-1.34, 1.34].forEach(mx => {
+    const mirror = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.34, 0.16, 1, 0.03), materials.rubber);
+    mirror.position.set(mx, 2.1, 4.46);
+    group.add(mirror);
+  });
+
   // Roof-mounted electric battery & HVAC pod
   const batteryPod = new THREE.Mesh(new RoundedBoxGeometry(1.75, 0.34, 5.2, 2, 0.06), materials.evSilver);
   batteryPod.position.set(0, 3.16, 0.2);
@@ -1093,16 +1099,10 @@ export function createElectricBus3D(): Vehicle3DModel {
     rightBlinkers.push(bR);
   }
 
-  // Heavy bus wheels
-  const tireGeo = new THREE.CylinderGeometry(0.48, 0.48, 0.32, 16);
-  tireGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.34, 12);
-  rimGeo.rotateZ(Math.PI / 2);
+  // Heavy bus 5-spoke wheels
   for (const [wx, wz] of [[-1.16, 2.75], [1.16, 2.75], [-1.16, -2.65], [1.16, -2.65]]) {
-    const tire = new THREE.Mesh(tireGeo, materials.rubber);
+    const tire = createRealisticWheel(0.48, 0.32);
     tire.position.set(wx, 0.48, wz);
-    tire.castShadow = true;
-    tire.add(new THREE.Mesh(rimGeo, materials.hubcap));
     group.add(tire);
     wheels.push(tire);
   }
