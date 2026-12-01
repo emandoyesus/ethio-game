@@ -136,14 +136,23 @@ btnPause.addEventListener('click', (e) => {
 
 const scanlines = document.getElementById('scanlines')!;
 const btnPerf = document.getElementById('btnPerf')!;
+const updateQualityButton = (q: 'LOW' | 'MEDIUM' | 'HIGH') => {
+  btnPerf.innerHTML =
+    q === 'LOW' ? `⚡ <span style="color:#22c55e">LOW</span>` :
+    q === 'MEDIUM' ? `⚖️ <span style="color:#facc15">MED</span>` :
+    `✨ <span style="color:#38bdf8">HIGH</span>`;
+};
+updateQualityButton(game.renderer3d.qualityLevel);
 btnPerf.addEventListener('click', (e) => {
   e.stopPropagation();
-  const isPerf = game.renderer3d.togglePerformanceMode();
-  btnPerf.innerHTML = isPerf ? `⚡ <span style="color:#22c55e">60 FPS</span>` : `✨ <span>HQ</span>`;
+  const q = game.renderer3d.cycleQuality();
+  updateQualityButton(q);
   ui.showToast(
-    isPerf ? '⚡ PERFORMANCE MODE: 60 FPS (Shadows OFF)' : '✨ HIGH QUALITY (Shadows ON)',
-    isPerf ? '⚡' : '✨',
-    isPerf ? '#22c55e' : '#38bdf8'
+    q === 'LOW' ? '⚡ QUALITY: LOW (Shadows & FX OFF)' :
+    q === 'MEDIUM' ? '⚖️ QUALITY: MEDIUM (1024 Shadows + Half-Res Bloom)' :
+    '✨ QUALITY: HIGH (2048 Shadows + Bloom + SSAO)',
+    q === 'LOW' ? '⚡' : q === 'MEDIUM' ? '⚖️' : '✨',
+    q === 'LOW' ? '#22c55e' : q === 'MEDIUM' ? '#facc15' : '#38bdf8'
   );
 });
 

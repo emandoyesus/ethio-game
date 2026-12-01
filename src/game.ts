@@ -28,6 +28,8 @@ const GTA_HANDLING: Record<VehicleId, {
   MINIBUS: { mass: 1.45, suspStiff: 34, suspDamp: 6.2, rollFactor: 0.21, grip: 9.2, driftGrip: 1.55, yawMult: 0.92, restitution: 0.32 },
   LADA: { mass: 1.0, suspStiff: 42, suspDamp: 7.4, rollFactor: 0.16, grip: 10.8, driftGrip: 1.75, yawMult: 1.05, restitution: 0.36 },
   BAJAJ: { mass: 0.65, suspStiff: 48, suspDamp: 8.0, rollFactor: 0.24, grip: 11.5, driftGrip: 2.1, yawMult: 1.18, restitution: 0.3 },
+  YELLOW_TAXI: { mass: 1.05, suspStiff: 44, suspDamp: 7.6, rollFactor: 0.15, grip: 11.2, driftGrip: 1.85, yawMult: 1.08, restitution: 0.35 },
+  CITY_BUS: { mass: 2.8, suspStiff: 26, suspDamp: 5.2, rollFactor: 0.18, grip: 8.0, driftGrip: 1.3, yawMult: 0.75, restitution: 0.22 },
   ISUZU: { mass: 2.45, suspStiff: 28, suspDamp: 5.5, rollFactor: 0.19, grip: 8.2, driftGrip: 1.4, yawMult: 0.8, restitution: 0.25 }
 };
 
@@ -83,6 +85,12 @@ export class GameEngine {
   private worldX: number = 0;
   private worldZ: number = 0;
   private worldHeading: number = 0;
+  private smoothVisRoll: number = 0;
+  private smoothVisPitch: number = 0;
+  private smoothSlopePitch: number = 0;
+  private avgFps: number = 60;
+  private lowFpsTimer: number = 0;
+  private fpsWarmupTimer: number = 0;
   private worldVelX: number = 0;
   private worldVelZ: number = 0;
   private nearRoadEnd: boolean = false;
@@ -225,11 +233,13 @@ export class GameEngine {
       }
 
       if (e.key === 'o' || e.key === 'O') {
-        const isPerf = this.renderer3d.togglePerformanceMode();
+        const q = this.renderer3d.cycleQuality();
         ui.showToast(
-          isPerf ? '⚡ PERFORMANCE MODE: 60 FPS (Shadows OFF)' : '✨ HIGH QUALITY (Shadows ON)',
-          isPerf ? '⚡' : '✨',
-          isPerf ? '#22c55e' : '#38bdf8'
+          q === 'LOW' ? '⚡ QUALITY: LOW (Shadows & FX OFF)' :
+          q === 'MEDIUM' ? '⚖️ QUALITY: MEDIUM (1024 Shadows + Half-Res Bloom)' :
+          '✨ QUALITY: HIGH (2048 Shadows + Bloom + SSAO)',
+          q === 'LOW' ? '⚡' : q === 'MEDIUM' ? '⚖️' : '✨',
+          q === 'LOW' ? '#22c55e' : q === 'MEDIUM' ? '#facc15' : '#38bdf8'
         );
       }
 
@@ -545,6 +555,8 @@ export class GameEngine {
       MINIBUS: 0x0284c7,
       LADA: 0x38bdf8,
       BAJAJ: 0x1d4ed8,
+      YELLOW_TAXI: 0xf5c418,
+      CITY_BUS: 0x1e5fa8,
       ISUZU: 0xd97706
     };
     this.renderer3d.setCockpitVehicleColor(hoodColors[this.player.vehicleId] ?? 0x0284c7);
@@ -610,6 +622,24 @@ export class GameEngine {
   }
 
   private update(dt: number) {
+    // Auto-lower quality if sustained FPS drops below 40 after 3s warmup
+    this.fpsWarmupTimer += dt;
+    if (this.fpsWarmupTimer > 3.0 && dt > 0.001) {
+      const instFps = 1 / dt;
+      this.avgFps += (instFps - this.avgFps) * Math.min(1, dt * 2.5);
+      if (this.avgFps < 40 && this.renderer3d.qualityLevel !== 'LOW') {
+        this.lowFpsTimer += dt;
+        if (this.lowFpsTimer > 2.5) {
+          this.lowFpsTimer = 0;
+          const next = this.renderer3d.qualityLevel === 'HIGH' ? 'MEDIUM' : 'LOW';
+          this.renderer3d.setQuality(next);
+          ui.showToast(`⚡ AUTO QUALITY -> ${next} (FPS < 40)`, '⚡', '#facc15');
+        }
+      } else {
+        this.lowFpsTimer = Math.max(0, this.lowFpsTimer - dt);
+      }
+    }
+
     ui.update(dt);
     this.updateParticles(dt);
     this.updateWeather(dt);
@@ -966,9 +996,9 @@ export class GameEngine {
     this.player.roll += (targetRoll - this.player.roll) * (1 - Math.exp(-8.5 * dt));
     this.player.roll = Math.max(-0.6, Math.min(0.6, this.player.roll));
 
-    // Suspension spring oscillation (Hooke's law with per-vehicle stiffness & damping)
-    if (!isOffRoad && speedRatio > 0.55) {
-      this.player.bounceVelocity += (Math.random() - 0.5) * speedRatio * 1.4;
+    // Suspension spring oscillation (Hooke's law with per-vehicle stiffness & damping + subtle road ripple)
+    if (!isOffRoad && speedRatio > 0.15) {
+      this.player.bounceVelocity += (Math.random() - 0.5) * speedRatio * 1.1;
     }
     this.player.bounceVelocity = Math.max(
       -25,
@@ -1061,24 +1091,33 @@ export class GameEngine {
     // Sync 3D player mesh, wheels, headlights, and camera using true 360° car heading
     const horizRoadTangent = new THREE.Vector3(proj.tangent.x, 0, proj.tangent.z).normalize();
     const carForwardFlat = new THREE.Vector3(fwdX, 0, fwdZ);
-    const slopePitch = proj.tangent.y * carForwardFlat.dot(horizRoadTangent);
-    const carForward = new THREE.Vector3(fwdX, slopePitch, fwdZ).normalize();
+    const targetSlopePitch = Math.max(-0.14, Math.min(0.14, proj.tangent.y * carForwardFlat.dot(horizRoadTangent)));
+    const visAlpha = 1 - Math.exp(-11.0 * dt);
+    this.smoothSlopePitch += (targetSlopePitch - this.smoothSlopePitch) * visAlpha;
+    const carForward = new THREE.Vector3(fwdX, this.smoothSlopePitch, fwdZ).normalize();
     const carNormal = new THREE.Vector3(-carForward.z, 0, carForward.x).normalize();
 
-    const player3DPos = new THREE.Vector3(this.worldX, proj.pos.y + 0.09 + this.player.bounce * 0.03, this.worldZ);
+    const suspLift = Math.max(-0.015, Math.min(0.022, this.player.bounce * 0.012));
+    const groundedY = proj.pos.y + 0.08 + suspLift;
+    const player3DPos = new THREE.Vector3(this.worldX, groundedY, this.worldZ);
     this.playerModel.group.position.copy(player3DPos);
 
     this.playerModel.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), carForward);
-    const clampedRoll = Math.max(-0.35, Math.min(0.35, this.player.roll));
-    const clampedPitch = Math.max(-0.25, Math.min(0.25, this.player.pitch));
+    const visTargetRoll = Math.max(-0.075, Math.min(0.075, this.player.roll + this.player.steerAngle * 0.04));
+    const visTargetPitch = Math.max(-0.05, Math.min(0.05, this.player.pitch));
+    this.smoothVisRoll += (visTargetRoll - this.smoothVisRoll) * visAlpha;
+    this.smoothVisPitch += (visTargetPitch - this.smoothVisPitch) * visAlpha;
     // Yaw chassis into drift slip angle
     const bodyYaw = this.player.driftAngle;
     this.playerModel.group.rotateY(bodyYaw);
-    this.playerModel.group.rotateZ(-clampedRoll - this.player.steerAngle * 0.06);
-    this.playerModel.group.rotateX(clampedPitch);
+    this.playerModel.group.rotateZ(-this.smoothVisRoll);
+    this.playerModel.group.rotateX(this.smoothVisPitch);
 
     for (let wi = 0; wi < this.playerModel.wheels.length; wi++) {
       const w = this.playerModel.wheels[wi];
+      if (w.userData.baseY === undefined) w.userData.baseY = w.position.y;
+      // Keep wheels firmly in contact with the road while the chassis bounces on suspension
+      w.position.y = (w.userData.baseY as number) - suspLift;
       w.rotation.order = 'YXZ';
       const isRearWheel = wi >= 2 || (this.player.vehicleId === 'BAJAJ' && wi >= 1);
       if (!(handbrake && isRearWheel)) {
@@ -1125,6 +1164,13 @@ export class GameEngine {
           jet.scale.set(s, s * (this.player.isNitroActive ? 1.4 : 1.0), s);
         }
       }
+    }
+
+    if ((isOffRoad && this.player.speed > 350) || (speedRatio > 0.35 && this.player.speed > 750)) {
+      this.renderer3d.emitRoadDust(player3DPos, carForward, speedRatio, isOffRoad);
+    }
+    if ((this.player.brakePedal > 0.35 || handbrake || this.player.isDrifting || Math.abs(this.player.driftAngle) > 0.08) && this.player.speed > 450) {
+      this.renderer3d.emitTireMark(player3DPos, carForward);
     }
 
     this.playerModel.group.visible = this.renderer3d.cameraMode !== 'DRIVER';
@@ -1362,8 +1408,10 @@ export class GameEngine {
 
         // Near-Miss Combo check with traffic
         if (
+          sprite.type === 'TRAFFIC_MINIBUS' ||
           sprite.type === 'TRAFFIC_LADA' ||
           sprite.type === 'TRAFFIC_BAJAJ' ||
+          sprite.type === 'TRAFFIC_YELLOW_TAXI' ||
           sprite.type === 'TRAFFIC_ISUZU' ||
           sprite.type === 'TRAFFIC_EV' ||
           sprite.type === 'TRAFFIC_BUS'
