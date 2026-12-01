@@ -863,31 +863,35 @@ export class GameEngine {
       this.spawnDust();
     }
 
-    // Dr. Driving Continuous Steering Wheel Dynamics
+    // Dr. Driving Continuous Steering Wheel Dynamics (snappy turn-in, fast self-centering)
     const speedRatio = Math.abs(this.player.speed) / this.player.maxSpeed;
     if (!this.controls.isWheelDragging) {
       const direction = Number(right) - Number(left);
       const target = direction * WHEEL_LOCK;
       const angle = this.player.steeringWheelAngle;
-      const rate = direction === 0 ? 4.5 + speedRatio * 2 : angle * direction < 0 ? 6 : 3.2;
+      const rate = direction === 0 ? 7.5 + speedRatio * 3.0 : angle * direction < 0 ? 11.0 : 6.2;
       const travel = WHEEL_LOCK * rate * dt;
       this.player.steeringWheelAngle += Math.sign(target - angle) * Math.min(travel, Math.abs(target - angle));
     }
     this.player.steerAngle = this.player.steeringWheelAngle / WHEEL_LOCK;
     this.player.turnSignal = this.player.steerAngle < -0.12 ? 'left' : this.player.steerAngle > 0.12 ? 'right' : 'none';
 
+    // Progressive steering curve: surgical precision on light taps, full lock on sustained turns
+    const absSteer = Math.abs(this.player.steerAngle);
+    const effectiveSteer = Math.sign(this.player.steerAngle) * (0.42 * absSteer + 0.58 * absSteer * absSteer);
+
     // True 360° Free-Roam Steering & Lateral Grip (smooth drift blend)
     const dirSign = this.player.gearMode === 'R' ? -1 : 1;
-    const speedAuthority = Math.min(1.0, Math.abs(this.player.speed) / 450);
-    const highSpeedStability = 1.0 / (1.0 + speedRatio * 2.6);
-    const isDriftInput = handbrake && speedRatio > 0.22 && Math.abs(this.player.steerAngle) > 0.12;
+    const speedAuthority = Math.min(1.0, Math.abs(this.player.speed) / 420);
+    const highSpeedStability = 1.0 / (1.0 + speedRatio * 3.1);
+    const isDriftInput = handbrake && speedRatio > 0.22 && absSteer > 0.12;
     const targetBlend = isDriftInput && this.player.gearMode === 'D' ? 1.0 : 0.0;
     this.driftBlend += (targetBlend - this.driftBlend) * (1 - Math.exp(-(targetBlend > this.driftBlend ? 5.5 : 4.5) * dt));
-    const maxYawRate = this.player.turnSpeed * 0.55 * handling.yawMult;
+    const maxYawRate = this.player.turnSpeed * 0.52 * handling.yawMult;
     const userHoldingSteer = left || right || this.controls.isWheelDragging;
 
-    // Asphalt Lane-Keeping Wheel Assist: works on the main highway, parallel city avenues, and cross-streets.
-    let snappedToRoad = false;
+    // Asphalt Lane-Keeping Wheel Assist: smoothly & crisply settles heading along the road on release
+    let settlingToRoad = false;
     if (!isOffRoad && !userHoldingSteer && this.player.gearMode === 'D' && this.player.speed > 200) {
       const roadPt = this.track3d.getPointAtZ(this.player.z);
       const baseVec = onCrossroad && !onMainRoad && !onAvenue ? roadPt.normal : roadPt.tangent;
@@ -896,13 +900,13 @@ export class GameEngine {
       const targetYaw = Math.abs(fwdDiff) <= Math.PI / 2 ? roadYaw : roadYaw + Math.PI;
       const angleErr = Math.atan2(Math.sin(targetYaw - this.worldHeading), Math.cos(targetYaw - this.worldHeading));
       if (Math.abs(angleErr) < 0.45) {
-        this.worldHeading = targetYaw;
-        snappedToRoad = true;
+        this.worldHeading += angleErr * (1 - Math.exp(-15.0 * dt));
+        settlingToRoad = true;
       }
     }
 
-    if (!snappedToRoad) {
-      const yawRate = -dirSign * this.player.steerAngle * maxYawRate * speedAuthority * highSpeedStability * (1.0 + 0.85 * this.driftBlend);
+    if (!settlingToRoad) {
+      const yawRate = -dirSign * effectiveSteer * maxYawRate * speedAuthority * highSpeedStability * (1.0 + 0.85 * this.driftBlend);
       this.worldHeading += yawRate * dt;
     }
 
@@ -924,7 +928,8 @@ export class GameEngine {
     vFwd += (targetFwd3D - vFwd) * (1 - Math.exp(-14.0 * dt));
 
     const baseGrip = isOffRoad ? handling.grip * 0.48 : this.stage.isWetRoad ? handling.grip * 0.68 : handling.grip;
-    const latGrip = baseGrip + (handling.driftGrip - baseGrip) * this.driftBlend;
+    const settleGripBoost = settlingToRoad && !isDriftInput ? 1.8 : 1.0;
+    const latGrip = (baseGrip + (handling.driftGrip - baseGrip) * this.driftBlend) * settleGripBoost;
     vLat *= Math.exp(-latGrip * dt);
 
     this.worldVelX = fwdX * vFwd + rightX * vLat;
