@@ -23,7 +23,6 @@ export class Renderer3D {
   public hemiLight: THREE.HemisphereLight;
   public sunLight: THREE.DirectionalLight;
   public terrainMesh: THREE.Mesh;
-  private terrainTexture: THREE.CanvasTexture;
   public skyDome: THREE.Mesh;
   public mountainRing: THREE.Mesh;
   public celestialDisc: THREE.Mesh;
@@ -124,36 +123,16 @@ export class Renderer3D {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Massive Highland Ground Terrain with procedural world-locked savanna/grass texture
-    const tCanvas = document.createElement('canvas');
-    tCanvas.width = 512;
-    tCanvas.height = 512;
-    const tCtx = tCanvas.getContext('2d')!;
-    tCtx.fillStyle = '#ffffff';
-    tCtx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 4500; i++) {
-      const gx = Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1) * 512;
-      const gy = Math.abs((Math.sin(i * 78.233) * 43758.5453) % 1) * 512;
-      const r = 1.5 + (i % 5);
-      tCtx.fillStyle = i % 3 === 0 ? 'rgba(0,0,0,0.09)' : i % 3 === 1 ? 'rgba(255,245,200,0.08)' : 'rgba(20,55,25,0.07)';
-      tCtx.fillRect(gx, gy, r, r * 1.4);
-    }
-    this.terrainTexture = new THREE.CanvasTexture(tCanvas);
-    this.terrainTexture.wrapS = THREE.RepeatWrapping;
-    this.terrainTexture.wrapT = THREE.RepeatWrapping;
-    this.terrainTexture.repeat.set(90, 90);
-    this.terrainTexture.colorSpace = THREE.SRGBColorSpace;
-
+    // Massive Highland Ground Terrain (Fallback backdrop below road elevation)
     const terrainGeo = new THREE.PlaneGeometry(3600, 3600, 12, 12);
     terrainGeo.rotateX(-Math.PI / 2);
     const terrainMat = new THREE.MeshStandardMaterial({
-      color: 0x356942,
-      map: this.terrainTexture,
-      roughness: 0.94,
-      metalness: 0.04
+      color: 0x265c3a, // Rich Ethiopian highland green / acacia savanna
+      roughness: 0.95,
+      metalness: 0.05
     });
     this.terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
-    this.terrainMesh.position.y = -0.02;
+    this.terrainMesh.position.y = -1.2;
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
 
@@ -612,7 +591,6 @@ export class Renderer3D {
   ) {
     // 1. Keep Terrain, Sky Dome, Mountains, Sun Disc & Sun Light Centered Around Player
     this.terrainMesh.position.set(playerPos.x, -0.02, playerPos.z);
-    this.terrainTexture.offset.set(playerPos.x / 40, -playerPos.z / 40);
     this.skyDome.position.copy(playerPos);
     this.mountainRing.position.set(playerPos.x, -4, playerPos.z);
     this.celestialDisc.position.set(playerPos.x + 280, playerPos.y + 320, playerPos.z + 950);
