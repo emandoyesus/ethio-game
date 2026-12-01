@@ -129,8 +129,6 @@ export type SpriteType =
   | 'TRAFFIC_BUS'
   | 'TRAFFIC_POLICE'
   | 'OBSTACLE_POTHOLE'
-  | 'OBSTACLE_GOAT'
-  | 'OBSTACLE_COW'
   | 'ITEM_BIRR'
   | 'ITEM_BUNNA'
   | 'ITEM_FUEL'

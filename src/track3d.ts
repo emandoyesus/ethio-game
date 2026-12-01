@@ -7,8 +7,6 @@ import {
   createPolice3D,
   createEV3D,
   createElectricBus3D,
-  createZebuCow3D,
-  createGoat3D,
   createPothole3D,
   createBirrCoin3D,
   createBunnaJebena3D,
@@ -1374,10 +1372,6 @@ export class Track3D {
         return createLaneArrowMesh3D('RIGHT');
       case 'OBSTACLE_POTHOLE':
         return createPothole3D();
-      case 'OBSTACLE_GOAT':
-        return createGoat3D();
-      case 'OBSTACLE_COW':
-        return createZebuCow3D();
       case 'ITEM_BIRR':
         return createBirrCoin3D();
       case 'ITEM_BUNNA':

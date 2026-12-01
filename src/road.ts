@@ -506,20 +506,6 @@ export class RoadManager {
           type: 'OBSTACLE_POTHOLE',
           offset: lane
         });
-      } else if (roll < 0.65) {
-        const offset = (Math.random() - 0.5) * 1.5;
-        seg.sprites.push({
-          type: 'OBSTACLE_GOAT',
-          offset,
-          targetOffset: offset
-        });
-      } else if (stage.id === 3 && roll < 0.85) {
-        const offset = (Math.random() - 0.5) * 1.3;
-        seg.sprites.push({
-          type: 'OBSTACLE_COW',
-          offset,
-          targetOffset: offset
-        });
       }
     }
   }
@@ -528,9 +514,8 @@ export class RoadManager {
     return this.segments[Math.floor(z / ROAD.SEGMENT_LENGTH) % this.segments.length];
   }
 
-  public honkHorn(playerZ: number, playerX: number): { scariedCount: number; clearedAnimals: boolean } {
+  public honkHorn(playerZ: number, playerX: number): { scariedCount: number } {
     let scariedCount = 0;
-    let clearedAnimals = false;
 
     const startIdx = Math.floor(playerZ / ROAD.SEGMENT_LENGTH);
     const lookAhead = 14;
@@ -542,11 +527,7 @@ export class RoadManager {
       for (const spr of seg.sprites) {
         if (spr.collected) continue;
 
-        if (spr.type === 'OBSTACLE_GOAT' || spr.type === 'OBSTACLE_COW') {
-          spr.targetOffset = spr.offset < 0 ? -1.65 : 1.65;
-          clearedAnimals = true;
-          scariedCount++;
-        } else if (
+        if (
           spr.type === 'TRAFFIC_BAJAJ' ||
           spr.type === 'TRAFFIC_LADA' ||
           spr.type === 'TRAFFIC_ISUZU' ||
@@ -566,7 +547,7 @@ export class RoadManager {
       }
     }
 
-    return { scariedCount, clearedAnimals };
+    return { scariedCount };
   }
 
   public updateTraffic(dt: number) {
@@ -636,7 +617,7 @@ export class RoadManager {
         if (sprite.targetOffset !== undefined) {
           const diff = sprite.targetOffset - sprite.offset;
           if (Math.abs(diff) > 0.02) {
-            const shiftSpeed = (sprite.type === 'OBSTACLE_GOAT' || sprite.type === 'OBSTACLE_COW') ? 3.5 : sprite.isYielding ? 2.5 : 1.4;
+            const shiftSpeed = sprite.isYielding ? 2.5 : 1.4;
             sprite.offset += Math.sign(diff) * shiftSpeed * dt;
           } else {
             sprite.offset = sprite.targetOffset;

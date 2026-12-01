@@ -411,10 +411,7 @@ export class GameEngine {
   public triggerHorn() {
     sound.playHorn();
     const result = this.road.honkHorn(this.player.z, this.player.x);
-    if (result.clearedAnimals) {
-      sound.playGoatBleat();
-      ui.addFloatingText('📢 መንገድ ተለቀቀ! (ROAD CLEARED!)', this.width / 2, this.height - 130, '#22c55e');
-    } else if (result.scariedCount > 0) {
+    if (result.scariedCount > 0) {
       ui.addFloatingText('📢 መኪኖች መንገድ ለቀቁ! (TRAFFIC YIELDED!)', this.width / 2, this.height - 130, '#38bdf8');
       if (Math.random() < 0.6) sound.speakWeyala('HORN_YIELD');
     } else {
@@ -1410,28 +1407,6 @@ export class GameEngine {
                   sound.speakWeyala('POTHOLE_SCARE');
                 }
                 ui.addFloatingText('⚠️ ጉድጓድ! (POTHOLE)', this.width / 2, this.height / 2, '#f97316');
-              }
-              sprite.collected = true;
-            }
-          }
-
-          // Animal collision
-          else if (sprite.type === 'OBSTACLE_GOAT' || sprite.type === 'OBSTACLE_COW') {
-            if (dx < hitboxW) {
-              this.player.speed = Math.min(this.player.speed * 0.38, 2400);
-              this.player.comboCount = 0;
-              this.screenShake = 4.5;
-              this.screenFlashRed = Math.max(this.screenFlashRed, 0.35);
-              this.player.bounceVelocity += 12;
-              sound.playCrash();
-              this.spawnSparks(this.width / 2, this.height - 60);
-              this.renderer3d.triggerImpactEffect(this.playerModel.group.position, 0.7);
-              if (sprite.type === 'OBSTACLE_COW') {
-                sound.playCowMoo();
-                ui.addFloatingText('🐄 ላም! (COW!)', this.width / 2, this.height / 2 - 20, '#ef4444');
-              } else {
-                sound.playGoatBleat();
-                ui.addFloatingText('🐐 በግ / ፍየል! (GOAT!)', this.width / 2, this.height / 2 - 20, '#ef4444');
               }
               sprite.collected = true;
             }
