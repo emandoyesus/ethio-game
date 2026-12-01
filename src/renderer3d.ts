@@ -499,49 +499,46 @@ export class Renderer3D {
     sky.cloudLight.value.setHex(stage.skyTheme === 'night' ? 0x455377 :
       stage.skyTheme === 'sunset' ? 0xffc39c : 0xfff7e7);
     if (stage.skyTheme === 'day') {
-      this.renderer.toneMappingExposure = 1.22;
-      this.scene.background = new THREE.Color(0xf0dfc4);
-      this.scene.fog = new THREE.FogExp2(0xead9be, 0.00095);
-      this.updateSkyDomeColors(0x1b5e96, 0x76b0d8, 0xf2e2c6);
-      this.ambientLight.color.setHex(0xfff5e4);
-      this.ambientLight.intensity = 0.52;
-      this.hemiLight.color.setHex(0xffe8c2);
-      this.hemiLight.groundColor.setHex(0x4a4332);
-      this.hemiLight.intensity = 0.8;
-      this.sunLight.color.setHex(0xffedd5);
-      this.sunLight.intensity = 2.75;
-      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x3a6e43);
-      (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x526458);
-      (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xfef3c7);
+      this.scene.background = new THREE.Color(0xcce4f7);
+      this.scene.fog = new THREE.FogExp2(0xdce9f4, 0.00105);
+      this.updateSkyDomeColors(0x1d6fa5, 0x6ba8d8, 0xd8eaf7);
+      this.ambientLight.color.setHex(0xfff8ec);
+      this.ambientLight.intensity = 0.48;
+      this.hemiLight.color.setHex(0xdbeafe);
+      this.hemiLight.groundColor.setHex(0x4a4637);
+      this.hemiLight.intensity = 0.75;
+      this.sunLight.color.setHex(0xfff5dc);
+      this.sunLight.intensity = 2.55;
+      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x2f633e);
+      (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x425e52);
+      (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xfef9c3);
     } else if (stage.skyTheme === 'sunset') {
-      this.renderer.toneMappingExposure = 1.18;
       this.scene.background = new THREE.Color(0xf97316);
-      this.scene.fog = new THREE.FogExp2(0xfb923c, 0.0021);
+      this.scene.fog = new THREE.FogExp2(0xfb923c, 0.0023);
       this.updateSkyDomeColors(0x3b0764, 0xc2410c, 0xfdba74);
       this.ambientLight.color.setHex(0xfed7aa);
-      this.ambientLight.intensity = 0.4;
+      this.ambientLight.intensity = 0.35;
       this.hemiLight.color.setHex(0xfdba74);
       this.hemiLight.groundColor.setHex(0x3b2f1e);
-      this.hemiLight.intensity = 0.8;
-      this.sunLight.color.setHex(0xff9e44);
-      this.sunLight.intensity = 2.25;
-      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x473620);
+      this.hemiLight.intensity = 0.75;
+      this.sunLight.color.setHex(0xfb923c);
+      this.sunLight.intensity = 1.9;
+      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x3b2f1e);
       (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x7c2d12);
       (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xfb923c);
     } else {
       // Entoto Mountain Night
-      this.renderer.toneMappingExposure = 1.12;
       this.scene.background = new THREE.Color(0x090d16);
-      this.scene.fog = new THREE.FogExp2(0x090d16, 0.003);
+      this.scene.fog = new THREE.FogExp2(0x090d16, 0.0032);
       this.updateSkyDomeColors(0x020617, 0x0f172a, 0x1e293b);
       this.ambientLight.color.setHex(0x1e293b);
-      this.ambientLight.intensity = 0.28;
+      this.ambientLight.intensity = 0.25;
       this.hemiLight.color.setHex(0x38bdf8);
       this.hemiLight.groundColor.setHex(0x061e14);
-      this.hemiLight.intensity = 0.5;
-      this.sunLight.color.setHex(0x60a5fa);
-      this.sunLight.intensity = 0.72;
-      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x092418);
+      this.hemiLight.intensity = 0.45;
+      this.sunLight.color.setHex(0x38bdf8);
+      this.sunLight.intensity = 0.65;
+      (this.terrainMesh.material as THREE.MeshStandardMaterial).color.setHex(0x061e14);
       (this.mountainRing.material as THREE.MeshBasicMaterial).color.setHex(0x0f172a);
       (this.celestialDisc.material as THREE.MeshBasicMaterial).color.setHex(0xe2e8f0);
     }
