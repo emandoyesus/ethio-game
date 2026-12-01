@@ -211,6 +211,25 @@ function aimBoneAt(
   root.updateMatrixWorld(true);
 }
 
+const PEDESTRIAN_TINTS = [0xffffff, 0xe0f2fe, 0xfef3c7, 0xfce7f3, 0xdcfce7, 0xfed7aa, 0xe9d5ff];
+const tintedMatCache = new WeakMap<THREE.Material, Map<number, THREE.Material>>();
+
+function getCachedTintedMaterial(baseMat: THREE.Material, tint: number): THREE.Material {
+  let byTint = tintedMatCache.get(baseMat);
+  if (!byTint) {
+    byTint = new Map();
+    tintedMatCache.set(baseMat, byTint);
+  }
+  let cached = byTint.get(tint);
+  if (!cached) {
+    const cloned = (baseMat as THREE.MeshStandardMaterial).clone();
+    cloned.color.multiply(new THREE.Color(tint));
+    byTint.set(tint, cloned);
+    cached = cloned;
+  }
+  return cached;
+}
+
 function attachRiggedHuman(
   container: THREE.Group,
   gltf: GLTF,
@@ -220,8 +239,8 @@ function attachRiggedHuman(
   const clone = SkeletonUtils.clone(gltf.scene);
   clone.scale.setScalar(role === 'cyclist' ? 0.96 : 1.04);
 
-  const tint = isMichelle
-    ? [0xffffff, 0xdbeafe, 0xfef3c7, 0xfce7f3, 0xdcfce7][Math.floor(Math.random() * 5)]
+  const tint = (role === 'pedestrian' || isMichelle)
+    ? PEDESTRIAN_TINTS[Math.floor(Math.random() * PEDESTRIAN_TINTS.length)]
     : 0xffffff;
 
   clone.traverse(obj => {
@@ -231,9 +250,7 @@ function attachRiggedHuman(
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       if (tint !== 0xffffff && mesh.material && !Array.isArray(mesh.material)) {
-        const clonedMat = (mesh.material as THREE.MeshStandardMaterial).clone();
-        clonedMat.color.multiply(new THREE.Color(tint));
-        mesh.material = clonedMat;
+        mesh.material = getCachedTintedMaterial(mesh.material, tint);
       }
     }
   });
