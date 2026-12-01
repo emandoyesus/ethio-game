@@ -1,3 +1,4 @@
+import { pickWeightedTrafficType } from './models3d';
 import type { IntersectionZone, RoadSegment, RouteStage, SpriteType, TrafficFlow } from './types';
 
 export const ROAD = {
@@ -205,7 +206,7 @@ export class RoadManager {
       return intersectionSegs.some(iseg => Math.abs(segIdx - iseg) <= margin);
     };
 
-    // Roadside Scenery (Trees, Lights, Billboards)
+    // Roadside Scenery (Trees, Lights, Billboards, Shrubs & Litter Bins)
     for (let i = 10; i < total - 30; i += 4) {
       if (isNearSpecialZone(i, 6)) continue;
       const seg = this.segments[i];
@@ -215,18 +216,23 @@ export class RoadManager {
       let sceneryType: SpriteType;
       const roll = Math.random();
       if (stage.id === 3 && i > total * 0.55) {
-        sceneryType = roll > 0.4 ? 'SCENERY_EUCALYPTUS' : 'SCENERY_ACACIA';
+        sceneryType = roll > 0.5 ? 'SCENERY_EUCALYPTUS' : roll > 0.2 ? 'SCENERY_ACACIA' : 'SCENERY_SHRUB';
       } else {
-        if (roll < 0.36) sceneryType = 'SCENERY_LAMP';
-        else if (roll < 0.62) sceneryType = stage.id === 2 || roll < 0.5 ? 'SCENERY_PALM' : 'SCENERY_ACACIA';
-        else if (roll < 0.78) sceneryType = 'SCENERY_ACACIA';
-        else if (roll < 0.90) sceneryType = 'SCENERY_EUCALYPTUS';
+        if (roll < 0.30) sceneryType = 'SCENERY_LAMP';
+        else if (roll < 0.46) sceneryType = stage.id === 2 || roll < 0.38 ? 'SCENERY_PALM' : 'SCENERY_ACACIA';
+        else if (roll < 0.64) sceneryType = 'SCENERY_EUCALYPTUS';
+        else if (roll < 0.78) sceneryType = 'SCENERY_SHRUB';
+        else if (roll < 0.89) sceneryType = 'SCENERY_LITTER_BIN';
         else sceneryType = 'SCENERY_BILLBOARD';
       }
 
+      const finalOffset = sceneryType === 'SCENERY_LITTER_BIN'
+        ? (isLeft ? -1.42 : 1.42)
+        : side;
+
       seg.sprites.push({
         type: sceneryType,
-        offset: side
+        offset: finalOffset
       });
     }
 
@@ -434,26 +440,9 @@ export class RoadManager {
       laneOccupied[lane].push(segIndex);
       allTrafficSegs.push(segIndex);
 
-      const roll = Math.random();
-      let vType: SpriteType;
-      let speed: number;
-
-      if (roll < 0.30) {
-        vType = 'TRAFFIC_EV';
-        speed = 2200 + Math.random() * 1000;
-      } else if (roll < 0.55) {
-        vType = 'TRAFFIC_LADA';
-        speed = 1900 + Math.random() * 800;
-      } else if (roll < 0.75) {
-        vType = 'TRAFFIC_BAJAJ';
-        speed = 1300 + Math.random() * 600;
-      } else if (roll < 0.88) {
-        vType = 'TRAFFIC_ISUZU';
-        speed = 1100 + Math.random() * 550;
-      } else {
-        vType = 'TRAFFIC_BUS';
-        speed = 1200 + Math.random() * 500;
-      }
+      const picked = pickWeightedTrafficType();
+      const vType: SpriteType = picked.type;
+      let speed = picked.speed;
 
       if (isOncoming) {
         // Oncoming traffic heading towards player in left lane
@@ -476,11 +465,7 @@ export class RoadManager {
       for (let segIdx = 20; segIdx < total - 20; segIdx += 28) {
         const seg = this.segments[segIdx];
         if (!seg) continue;
-        const r = Math.random();
-        const vType: SpriteType =
-          r < 0.35 ? 'TRAFFIC_EV' :
-          r < 0.65 ? 'TRAFFIC_LADA' :
-          r < 0.85 ? 'TRAFFIC_BAJAJ' : 'TRAFFIC_ISUZU';
+        const vType: SpriteType = pickWeightedTrafficType().type;
         const isAveOncoming = Math.random() < 0.45;
         const laneShift = (isAveOncoming ? -0.38 : 0.38);
         seg.sprites.push({
@@ -528,8 +513,10 @@ export class RoadManager {
         if (spr.collected) continue;
 
         if (
+          spr.type === 'TRAFFIC_MINIBUS' ||
           spr.type === 'TRAFFIC_BAJAJ' ||
           spr.type === 'TRAFFIC_LADA' ||
+          spr.type === 'TRAFFIC_YELLOW_TAXI' ||
           spr.type === 'TRAFFIC_ISUZU' ||
           spr.type === 'TRAFFIC_EV' ||
           spr.type === 'TRAFFIC_BUS'
@@ -558,8 +545,10 @@ export class RoadManager {
         const sprite = seg.sprites[j];
 
         const isTrafficCar =
+          sprite.type === 'TRAFFIC_MINIBUS' ||
           sprite.type === 'TRAFFIC_LADA' ||
           sprite.type === 'TRAFFIC_BAJAJ' ||
+          sprite.type === 'TRAFFIC_YELLOW_TAXI' ||
           sprite.type === 'TRAFFIC_ISUZU' ||
           sprite.type === 'TRAFFIC_EV' ||
           sprite.type === 'TRAFFIC_BUS';
