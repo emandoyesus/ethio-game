@@ -108,12 +108,12 @@ export class Renderer3D {
     this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x265c3a, 0.8);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff0d6, 2.7);
+    this.sunLight = new THREE.DirectionalLight(0xfff7ed, 2.3);
     this.sunLight.position.set(55, 65, 35);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
-    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.mapSize.width = 1024;
+    this.sunLight.shadow.mapSize.height = 1024;
+    this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.025;
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 450;
