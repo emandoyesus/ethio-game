@@ -3,7 +3,7 @@ export type GameState = 'TITLE' | 'PLAYING' | 'PAUSED' | 'GAMEOVER' | 'STAGE_CLE
 export type RacingLimitsGameMode = 'CAREER' | 'INFINITE' | 'TIME_ATTACK' | 'FREE_RIDE';
 export type TrafficFlow = 'ONE_WAY' | 'TWO_WAY';
 
-export type VehicleId = 'MINIBUS' | 'LADA' | 'BAJAJ' | 'ISUZU';
+export type VehicleId = 'MINIBUS' | 'LADA' | 'BAJAJ' | 'YELLOW_TAXI' | 'CITY_BUS' | 'ISUZU';
 
 export interface VehicleDef {
   id: VehicleId;
@@ -122,8 +122,10 @@ export interface SpriteInstance {
 }
 
 export type SpriteType =
+  | 'TRAFFIC_MINIBUS'
   | 'TRAFFIC_LADA'
   | 'TRAFFIC_BAJAJ'
+  | 'TRAFFIC_YELLOW_TAXI'
   | 'TRAFFIC_ISUZU'
   | 'TRAFFIC_EV'
   | 'TRAFFIC_BUS'
@@ -136,6 +138,8 @@ export type SpriteType =
   | 'SCENERY_ACACIA'
   | 'SCENERY_EUCALYPTUS'
   | 'SCENERY_PALM'
+  | 'SCENERY_SHRUB'
+  | 'SCENERY_LITTER_BIN'
   | 'SCENERY_LAMP'
   | 'SCENERY_BILLBOARD'
   | 'SCENERY_TAXI_SIGN'
