@@ -1,4 +1,4 @@
-# 🚕 Addis Taxi Rush (አዲስ ታክሲ ራሽ) - 3D Edition
+# 🚕 Addis Taxi Rush (አዲስ ታክሲ ራሽ) - 3D Editionn
 
 An authentic 3D Ethiopian highway arcade racer built with Three.js WebGL, vanilla TypeScript, and HTML5 Canvas. Drive iconic Addis Ababa vehicles through bustling city avenues, mountain passes, and sprawling highways with real-time 3D lighting, procedural models, and authentic street atmosphere!
 
